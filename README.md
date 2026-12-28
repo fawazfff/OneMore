@@ -13,7 +13,7 @@ Everything runs on Cloudflare, in one place:
 - One Cloudflare Worker serves the app and the API (`src/index.js`, `src/ui.js`)
 - D1 for users, challenges, members, proofs and nudges (`migrations/0001_init.sql`)
 - Workers KV for the video files, behind a small adapter in `src/storage.js` so R2 can replace it later. KV is used because it works on the free plan with no payment method on the account. R2 needs a payment method.
-- Google sign-in, server side, with an httpOnly session cookie
+- Google sign-in with Google Identity Services: the browser gets an ID token from Google, the Worker checks its signature and claims, then sets an httpOnly session cookie. Only the public client ID is needed, there is no client secret.
 - No build step and no frontend framework. Vanilla JS.
 
 ## Run it locally
@@ -30,7 +30,7 @@ Open http://127.0.0.1:8787. The local `.dev.vars` turns on demo login, so you ca
 Tests:
 
 ```sh
-npm test          # unit tests for reps, streaks and timezone day boundaries
+npm test          # unit tests for reps, streaks, timezone day boundaries and Google token checking
 npm run test:e2e  # needs the dev server running; exercises login, create, join, upload, streak, history, permissions
 ```
 
@@ -62,23 +62,22 @@ Demo login is already off in production (`ALLOW_DEMO_LOGIN = "0"` in `wrangler.t
 
 ## Turn on Google sign-in
 
-Google needs the live URL first, because the redirect URI has to match exactly. So deploy once, then:
+Sign-in uses Google Identity Services ID tokens, so there is no client secret to store or pass around. The client ID is public. Google only needs to know which website is allowed to ask, so deploy once to get the live URL, then:
 
 1. Go to https://console.cloud.google.com and create a project, for example "One More".
 2. Open "APIs and Services", then "OAuth consent screen". Pick External, fill in the app name "One More" and your email, and save. Add yourself and your friend as test users, or publish the app.
 3. Open "Credentials", then "Create credentials", then "OAuth client ID". Pick "Web application".
-4. Under "Authorized redirect URIs" add your live callback URL:
-   `https://one-more.<your-subdomain>.workers.dev/auth/google/callback`
-   If you test Google sign-in locally too, also add `http://127.0.0.1:8787/auth/google/callback`.
-5. Copy the client ID and client secret it gives you, then set them as secrets:
+4. Under "Authorized JavaScript origins" add your live origin, with no path after it:
+   `https://one-more.fawazsibrahim.workers.dev`
+   If you test Google sign-in locally too, also add `http://127.0.0.1:8787` and `http://localhost:8787`.
+   You do not need any redirect URI for this flow. Leave that section empty.
+5. Copy the client ID it gives you (it ends in `.apps.googleusercontent.com`) and put it in `wrangler.toml` as the `GOOGLE_CLIENT_ID` var, then deploy:
 
 ```sh
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
 npm run deploy
 ```
 
-Open the live URL and sign in with Google. Create the real challenge starting 2027-01-01 and send your friend the invite link.
+Open the live URL and sign in with Google. Create the real challenge starting 2027-01-01 and send your friend the invite link. Once Google sign-in works, make sure `ALLOW_DEMO_LOGIN` is `"0"` in `wrangler.toml` so the demo buttons are gone.
 
 ## How the rules work in the app
 
@@ -97,7 +96,8 @@ Open the live URL and sign in with Google. Create the real challenge starting 20
 
 ## Files
 
-- `src/index.js` the Worker: pages, API, Google OAuth, sessions, uploads
+- `src/index.js` the Worker: pages, API, sessions, uploads
+- `src/google-auth.js` Google ID token checking: signature, issuer, audience, expiry
 - `src/ui.js` the whole frontend (HTML, CSS, vanilla JS), PWA manifest and icons
 - `src/logic.js` pure challenge maths: reps, totals, streaks, timezone boundaries
 - `src/storage.js` video storage adapter (KV now, R2 later)

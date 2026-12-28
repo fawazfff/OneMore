@@ -23,12 +23,12 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 </svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v1";
+const CACHE = "one-more-v2";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(clients.claim()); });
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
+  if (e.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
   e.respondWith(
     fetch(e.request).then((res) => {
       const copy = res.clone();
@@ -252,7 +252,7 @@ function renderSignedOut(invite) {
       '<button id="demo-friend" class="grow">Continue as Friend (demo)</button></div>';
   }
   var google = me.googleConfigured
-    ? '<a class="button primary" style="display:block;padding:16px" href="/auth/google' + (invite ? "?next=" + encodeURIComponent(location.pathname) : "") + '">Sign in with Google</a>'
+    ? '<div id="google-signin" style="margin:16px 0"></div><p class="error-text" id="google-error"></p>'
     : '<p class="muted">Google sign-in is not set up on this server yet.</p>';
   app.innerHTML = topbar() +
     "<h1>One More</h1>" +
@@ -261,7 +261,9 @@ function renderSignedOut(invite) {
     "Day 365 is 365 push-ups. That is 66,795 push-ups each in one year.</p>" +
     "<p>Every night you post a video of you doing them. No video, no day. " +
     "Miss a day and you lose. Loser buys dinner. Winner picks the place.</p>" +
-    inviteNote + google + demo;
+    inviteNote + google + demo +
+    '<p class="small muted" style="margin-top:32px;border-top:1px solid var(--line);padding-top:16px">' +
+    '<a href="/privacy">Privacy</a></p>';
   wireTopbar();
   ["fawaz", "friend"].forEach(function (who) {
     var b = document.getElementById("demo-" + who);
@@ -272,6 +274,55 @@ function renderSignedOut(invite) {
         .catch(showError);
     };
   });
+  initGoogleSignIn();
+}
+
+
+// Official Google button (Google Identity Services). Google hands the
+// browser an ID token, we post it to the server, the server checks it
+// and starts the session. Reload keeps the invite page you came from.
+var googleScriptLoading = false;
+function initGoogleSignIn() {
+  var holder = document.getElementById("google-signin");
+  if (!holder || !me.googleClientId) return;
+  function render() {
+    if (!window.google || !google.accounts || !google.accounts.id) return;
+    google.accounts.id.initialize({
+      client_id: me.googleClientId,
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      callback: function (response) {
+        var errBox = document.getElementById("google-error");
+        if (errBox) errBox.textContent = "";
+        api("/auth/google", { method: "POST", json: { credential: response.credential } })
+          .then(function () { location.reload(); })
+          .catch(function (err) {
+            var box = document.getElementById("google-error");
+            if (box) box.textContent = err.message;
+          });
+      }
+    });
+    google.accounts.id.renderButton(holder, {
+      theme: "filled_black",
+      size: "large",
+      text: "signin_with",
+      shape: "rectangular",
+      width: Math.min(400, holder.clientWidth || 320)
+    });
+  }
+  if (window.google && google.accounts && google.accounts.id) { render(); return; }
+  if (googleScriptLoading) return;
+  googleScriptLoading = true;
+  var script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.defer = true;
+  script.onload = render;
+  script.onerror = function () {
+    var box = document.getElementById("google-error");
+    if (box) box.textContent = "Google sign-in could not load. Check your connection and reload.";
+  };
+  document.head.appendChild(script);
 }
 
 // ---------- home ----------
@@ -674,5 +725,60 @@ function route() {
 route();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});
 </script>
+</body>
+</html>`;
+
+export const PRIVACY_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy - One More</title>
+<meta name="description" content="What One More stores, who can see your videos, and how to ask for your data to be deleted.">
+<meta name="theme-color" content="#101013">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  body { background:#101013; color:#f4f1ea; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; font-size:16px; line-height:1.55; margin:0; }
+  main { max-width:560px; margin:0 auto; padding:24px 20px 64px; }
+  h1 { font-size:28px; margin:0 0 8px; }
+  h2 { font-size:19px; margin:28px 0 8px; }
+  p, li { margin:0 0 10px; }
+  .muted { color:#a7a29a; }
+  a { color:#ff6b35; }
+  .wordmark { font-weight:800; font-size:20px; color:#f4f1ea; text-decoration:none; display:inline-block; margin-bottom:20px; }
+  .wordmark span { color:#ff6b35; }
+</style>
+</head>
+<body>
+<main>
+<a class="wordmark" href="/">One <span>More</span></a>
+<h1>Privacy</h1>
+<p class="muted">Last updated 28 December 2026.</p>
+<p>One More is a small challenge app for you and your friend. You sign in with Google, start a challenge together, and post a short video every day as proof you did the day's push-ups. This page says what the app stores and who can see it.</p>
+
+<h2>What we store</h2>
+<ul>
+<li>From Google sign-in: your name, email address, and profile photo. We do not get your Google password.</li>
+<li>Your challenges: the name, exercise, start date, stake, timezone, and who joined.</li>
+<li>Your daily proof videos, plus any note you write with them.</li>
+<li>Nudges you send or receive inside a challenge.</li>
+<li>A session cookie so you stay signed in. It is only used for sign-in.</li>
+</ul>
+
+<h2>Who can see your videos</h2>
+<p>Only people in the same challenge can watch your proof videos. Someone who is not in the challenge cannot open them, even with a direct link. Your name and profile photo are shown to the other people in your challenge.</p>
+
+<h2>What we do not do</h2>
+<p>There are no ads. We do not sell your data. We do not use your videos for anything except showing them to your challenge members as proof.</p>
+
+<h2>Where the data lives</h2>
+<p>The app runs on Cloudflare. Account and challenge records are stored in a Cloudflare database, and videos are stored in Cloudflare storage.</p>
+
+<h2>Deleting your data</h2>
+<p>Email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a> from the address you signed in with and ask for your account and videos to be deleted. We will delete them and confirm by reply.</p>
+
+<h2>Questions</h2>
+<p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
+</main>
 </body>
 </html>`;

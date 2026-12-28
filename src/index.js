@@ -6,7 +6,8 @@ import {
   dateInTimezone, msUntilMidnight, teamStreak, evaluateMembers,
 } from "./logic.js";
 import { KvVideoStorage, MAX_VIDEO_BYTES } from "./storage.js";
-import { HTML, MANIFEST, ICON_SVG, SERVICE_WORKER } from "./ui.js";
+import { verifyGoogleIdToken } from "./google-auth.js";
+import { HTML, PRIVACY_HTML, MANIFEST, ICON_SVG, SERVICE_WORKER } from "./ui.js";
 import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
 
 const SESSION_DAYS = 30;
@@ -183,78 +184,34 @@ async function challengeState(env, challenge, user, origin) {
 }
 
 // ---------- auth routes ----------
-async function googleStart(env, request, url) {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+// The browser signs in with Google Identity Services and posts the ID
+// token here. We verify it on the server (see google-auth.js), then start
+// the normal session. Only the public client ID is needed, no secret.
+async function googleLogin(env, request) {
+  if (!env.GOOGLE_CLIENT_ID) {
     return fail("Google sign-in is not set up on this server yet.", 501);
   }
-  const state = randomToken(16);
-  const next = url.searchParams.get("next") || "/";
-  const params = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID,
-    redirect_uri: `${url.origin}/auth/google/callback`,
-    response_type: "code",
-    scope: "openid email profile",
-    state,
-    prompt: "select_account",
-  });
-  return new Response(null, {
-    status: 302,
-    headers: [
-      ["location", `https://accounts.google.com/o/oauth2/v2/auth?${params}`],
-      ["set-cookie", cookie("om_oauth_state", state, request, { maxAge: 600 })],
-      ["set-cookie", cookie("om_oauth_next", next.startsWith("/") ? next : "/", request, { maxAge: 600 })],
-    ],
-  });
-}
-
-async function googleCallback(env, request, url) {
-  const cookies = parseCookies(request);
-  const code = url.searchParams.get("code");
-  const state = url.searchParams.get("state");
-  if (!code || !state || state !== cookies.om_oauth_state) {
-    return fail("Sign-in failed. Go back and try again.", 400);
+  const body = await request.json().catch(() => ({}));
+  let claims;
+  try {
+    claims = await verifyGoogleIdToken(body.credential, env.GOOGLE_CLIENT_ID);
+  } catch (err) {
+    return fail(err.message || "Google sign-in failed. Try again.", 401);
   }
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${url.origin}/auth/google/callback`,
-      grant_type: "authorization_code",
-    }),
-  });
-  if (!tokenRes.ok) return fail("Google sign-in failed. Try again.", 502);
-  const tokens = await tokenRes.json();
-  const profileRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-    headers: { authorization: `Bearer ${tokens.access_token}` },
-  });
-  if (!profileRes.ok) return fail("Could not read your Google profile. Try again.", 502);
-  const profile = await profileRes.json();
 
-  let user = await env.DB.prepare("SELECT id FROM users WHERE google_sub = ?").bind(profile.sub).first();
+  let user = await env.DB.prepare("SELECT id FROM users WHERE google_sub = ?").bind(claims.sub).first();
   if (!user) {
     const id = crypto.randomUUID();
     await env.DB.prepare(
       "INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(id, profile.sub, profile.email || null, profile.name || "No name", profile.picture || null, new Date().toISOString()).run();
+    ).bind(id, claims.sub, claims.email || null, claims.name || "No name", claims.picture || null, new Date().toISOString()).run();
     user = { id };
   } else {
     await env.DB.prepare("UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?")
-      .bind(profile.email || null, profile.name || "No name", profile.picture || null, user.id).run();
+      .bind(claims.email || null, claims.name || "No name", claims.picture || null, user.id).run();
   }
   const sessionCookies = await createSession(env, request, user.id);
-  const next = cookies.om_oauth_next && cookies.om_oauth_next.startsWith("/") ? cookies.om_oauth_next : "/";
-  return new Response(null, {
-    status: 302,
-    headers: [
-      ["location", next],
-      ...sessionCookies.map((c) => ["set-cookie", c]),
-      ["set-cookie", cookie("om_oauth_state", "", request, { maxAge: 0 })],
-      ["set-cookie", cookie("om_oauth_next", "", request, { maxAge: 0 })],
-    ],
-  });
+  return json({ ok: true }, 200, { "set-cookie": sessionCookies });
 }
 
 async function demoLogin(env, request) {
@@ -285,7 +242,8 @@ async function api(env, request, url) {
     return json({
       user,
       demoAllowed: env.ALLOW_DEMO_LOGIN === "1",
-      googleConfigured: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+      googleConfigured: Boolean(env.GOOGLE_CLIENT_ID),
+      googleClientId: env.GOOGLE_CLIENT_ID || null,
     }, 200, extra);
   }
 
@@ -554,8 +512,10 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
-      if (path === "/auth/google") return googleStart(env, request, url);
-      if (path === "/auth/google/callback") return googleCallback(env, request, url);
+      if (path === "/auth/google" && request.method === "POST") {
+        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
+        return googleLogin(env, request);
+      }
       if (path === "/auth/demo" && request.method === "POST") {
         if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
         return demoLogin(env, request);
@@ -571,6 +531,11 @@ export default {
         });
       }
       if (path.startsWith("/api/")) return api(env, request, url);
+      if (path === "/privacy") {
+        return new Response(PRIVACY_HTML, {
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" },
+        });
+      }
       if (path === "/manifest.webmanifest") {
         return new Response(MANIFEST, { headers: { "content-type": "application/manifest+json" } });
       }

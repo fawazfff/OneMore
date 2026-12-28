@@ -7,6 +7,10 @@ workers_dev = true
 # through .dev.vars (see .dev.vars.example).
 [vars]
 ALLOW_DEMO_LOGIN = "0"
+# Public Google client ID for sign-in (no secret needed). Fill this in
+# once the OAuth client exists, see README. Empty means Google sign-in
+# shows as not set up yet.
+GOOGLE_CLIENT_ID = "314784439947-ic3rvk38v7ki9o91og2lli1878kmb7fm.apps.googleusercontent.com"
 
 [[d1_databases]]
 binding = "DB"
