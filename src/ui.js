@@ -6,11 +6,11 @@
 export const MANIFEST = JSON.stringify({
   name: "One More",
   short_name: "One More",
-  description: "One challenge with your best friend. Video proof every night. No video, no day.",
+  description: "Keep a streak with your friends. Any challenge, video proof every night. No video, no day.",
   start_url: "/",
   display: "standalone",
-  background_color: "#171210",
-  theme_color: "#171210",
+  background_color: "#FFF6E9",
+  theme_color: "#FF8A1E",
   icons: [
     { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
     { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
@@ -19,13 +19,17 @@ export const MANIFEST = JSON.stringify({
 });
 
 export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#171210"/>
-<path d="M256 72c14 62 96 104 96 190a96 96 0 1 1-192 0c0-34 14-58 32-80 6 24 18 38 34 46-8-58 4-112 30-156z" fill="#ff6b2c"/>
-<path d="M256 268c16 22 40 36 40 66a40 40 0 1 1-80 0c0-30 24-44 40-66z" fill="#ffb25e"/>
-</svg>`;
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF7A1A"/><stop offset="1" stop-color="#FFC21C"/></linearGradient>
+<clipPath id="c"><rect width="512" height="512" rx="118"/></clipPath></defs>
+<g clip-path="url(#c)"><rect width="512" height="512" fill="url(#g)"/>
+<path d="M256 18c26 44 64 62 64 104 0 30-28 52-64 52s-64-22-64-52c0-20 10-34 22-48 4 16 12 26 24 32-6-34 2-64 18-88z" fill="#E8590C"/>
+<ellipse cx="168" cy="252" rx="40" ry="58" fill="#2B1A0E"/>
+<path d="M402 196 312 262l92 8" fill="none" stroke="#2B1A0E" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M128 356c44 58 112 88 184 76 58-10 104-46 128-96" fill="none" stroke="#2B1A0E" stroke-width="44" stroke-linecap="round"/>
+<circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></g></svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v4";
+const CACHE = "one-more-v5";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
   e.waitUntil(
@@ -53,22 +57,23 @@ export const HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>One More</title>
-<meta name="description" content="One challenge with your best friend. Video proof every night. No video, no day.">
-<meta name="theme-color" content="#171210">
+<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every night. No video, no day.">
+<meta name="theme-color" content="#FF8A1E">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <style>
   :root{
-    --bg:#171210; --bg-2:#1d1712; --surface:#241c16; --surface-2:#2e241b; --surface-3:#382c21;
-    --line:#3d3025; --line-soft:#2f251c;
-    --text:#f8f1e7; --muted:#bda995; --faint:#8f7d68;
-    --accent:#ff6b2c; --accent-2:#ff8a4c; --accent-ink:#2a1204; --accent-soft:rgba(255,107,44,.14);
-    --good:#5cc46f; --good-soft:rgba(92,196,111,.15); --bad:#f0705f; --bad-soft:rgba(240,112,95,.13);
-    --shadow:0 10px 30px rgba(0,0,0,.38),0 2px 8px rgba(0,0,0,.3);
-    --shadow-sm:0 4px 14px rgba(0,0,0,.3);
-    --r:20px; --r-sm:14px;
-    --nav-h:68px;
+    color-scheme:light;
+    --bg:#FFF6E9; --bg-2:#FFFDF8; --surface:#FFFFFF; --surface-2:#FFF0DC; --surface-3:#FFE3C2;
+    --line:#EAD3B4; --line-soft:#F3E2C8;
+    --text:#2B1A0E; --muted:#6B4A33; --faint:#7A5C44;
+    --accent:#F76707; --accent-2:#A84302; --accent-ink:#2B1200; --accent-soft:#FFE8CC;
+    --good:#1E6B2E; --good-soft:#E6F4EA; --bad:#B42318; --bad-soft:#FDECEA;
+    --shadow:0 14px 34px rgba(146,64,14,.14),0 3px 10px rgba(146,64,14,.10);
+    --shadow-sm:0 5px 16px rgba(146,64,14,.10);
+    --r:24px; --r-sm:16px;
+    --nav-h:76px;
   }
   *{box-sizing:border-box}
   html,body{margin:0;padding:0}
@@ -387,6 +392,133 @@ export const HTML = `<!DOCTYPE html>
   .field-ok{color:var(--good);font-size:13.5px;margin-top:6px;font-weight:700}
   .friend-actions{display:flex;flex-direction:column;gap:8px;flex:none}
   @media(max-width:520px){.friend-card{align-items:flex-start}.friend-actions .btn{padding:8px 11px}}
+
+  /* ---------- v4 cream, colour, phone-first ---------- */
+  body{background:linear-gradient(180deg,#FFE8CC 0,#FFF6E9 340px,#FFF6E9 100%)}
+  .logo-svg{width:100%;height:100%;display:block;border-radius:22%}
+  .logo-mark{width:40px;height:40px;border-radius:12px;background:none;border:none;overflow:hidden;box-shadow:var(--shadow-sm)}
+  .logo-mark svg{width:100%;height:100%;fill:none}
+  .mascot{display:inline-flex}.mascot svg{width:100%;height:auto;display:block}
+  .topbar{background:rgba(255,246,233,.94);border-bottom:1px solid var(--line-soft)}
+  .streak-pill{background:#FFF;border:1.5px solid #FFD8A8;color:var(--accent-2);min-height:44px}
+  .streak-pill svg{fill:var(--accent)}
+  .content{padding:16px 16px calc(var(--nav-h) + 56px + env(safe-area-inset-bottom))}
+  .bottomnav{left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));border:1.5px solid var(--line-soft);border-radius:30px;background:rgba(255,255,255,.97);box-shadow:0 16px 38px rgba(146,64,14,.20);padding:8px 8px}
+  .bottomnav a{color:var(--muted);font-size:12px;min-height:56px;border-radius:22px}
+  .bottomnav a.active{color:var(--accent-2);font-weight:850}
+  .bottomnav a.active .nav-ic{background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px #FFD8A8}
+  .nav-ic{width:50px;height:30px}
+  .record-btn{width:62px;height:62px;margin-top:-34px;background:linear-gradient(145deg,#FF7A1A,#FFC21C);color:var(--accent-ink);border:5px solid #FFF6E9;box-shadow:0 12px 26px rgba(232,89,12,.42)}
+  .bottomnav a.record.active .record-btn{background:linear-gradient(145deg,#FF922B,#FFD43B)}
+  .card,.today-card,.streak-card,.invite-card{background:var(--surface);border:1.5px solid var(--line-soft);border-radius:26px}
+  .btn{background:#FFF;border:1.5px solid var(--line);color:var(--text);min-height:50px;border-radius:16px}
+  .btn:hover{background:var(--surface-2)}
+  .btn.primary{background:linear-gradient(135deg,#FF7A1A,#FF922B);border-color:#E8590C;color:var(--accent-ink)}
+  .btn.primary:hover{background:linear-gradient(135deg,#FF922B,#FFA94D)}
+  .btn.good{background:#2F9E44;border-color:#2F9E44;color:#FFF}
+  .btn.small-btn{min-height:44px}
+  .icon-btn{width:44px;height:44px;background:#FFF;border:1.5px solid var(--line);color:var(--muted);border-radius:14px}
+  .chip{background:var(--surface-2);border:1.5px solid var(--line-soft);color:var(--muted)}
+  .chip.done{background:var(--good-soft);border-color:#B2DFBC;color:var(--good)}
+  .chip.warn{background:var(--accent-soft);border-color:#FFD8A8;color:var(--accent-2)}
+  .input,select.input,textarea.input{background:#FFFDF8;border:1.5px solid var(--line);color:var(--text);min-height:52px;border-radius:15px}
+  .input::placeholder{color:var(--faint)}
+  .input:focus{outline:3px solid #FFB25E;border-color:var(--accent-2)}
+  .field-err{color:var(--bad);font-size:14px}
+  .form-err{background:var(--bad-soft);border:1.5px solid #F3B8B2;color:#7A1F16}
+  .seg{background:var(--surface-2);border:1.5px solid var(--line-soft)}
+  .seg button{min-height:48px;color:var(--muted)}
+  .seg button[aria-pressed="true"]{background:#FFF;color:var(--text);box-shadow:var(--shadow-sm);font-weight:850}
+  .pw-toggle{width:44px;height:44px}
+  .avatar-fallback{border:2px solid #FFF}
+  .empty .empty-ic{width:auto;height:auto;background:none;border:none}
+  .empty .empty-ic .mascot{width:120px}
+  .hourglass-note,.warn-box,.nudge-banner{background:#FFF3BF;border:1.5px solid #F1D36B;color:#5C4300}
+  .hourglass-note svg,.warn-box svg,.nudge-banner svg{color:#8A5A00}
+  .member-state{background:var(--bg-2);border:1.5px solid var(--line-soft);border-radius:18px}
+  .state-badge.done .dot{background:#2F9E44;color:#FFF}
+  .week-day .c{background:var(--surface-2);border:1.5px solid var(--line)}
+  .week-day.done .c{background:#2F9E44;border-color:#2F9E44;color:#FFF}
+  .week-day.today .c{border-color:var(--accent-2);color:var(--accent-2)}
+  .streak-flame svg{fill:var(--accent)}
+  .reps-chip{background:var(--type-soft,var(--accent-soft));border:1.5px solid var(--type-soft,#FFD8A8);color:var(--type-ink,var(--accent-2))}
+  .kudos-btn{background:#FFF;border:1.5px solid var(--line);color:var(--muted);min-height:44px}
+  .kudos-btn[aria-pressed="true"]{color:var(--accent-2);border-color:#FFB25E;background:var(--accent-soft)}
+  .challenge-row{background:#FFF;border:1.5px solid var(--line-soft);border-radius:22px;min-height:76px}
+  .challenge-row:hover{background:var(--type-soft,#FFF0DC)}
+  .challenge-row .type-ic{width:48px;height:48px;flex:none;border-radius:16px;background:var(--type-soft,var(--accent-soft));color:var(--type-ink,var(--accent-2));display:flex;align-items:center;justify-content:center}
+  .dot-grid{display:grid;grid-template-columns:repeat(7,7px);gap:4px;flex:none}
+  .dot-grid .dot{width:7px;height:7px;border-radius:50%;background:var(--line-soft)}
+  .dot-grid .dot.on{background:var(--type,var(--accent))}
+  @media(max-width:430px){.dot-grid{display:none}}
+  .tick-bar{display:flex;gap:4px;margin-top:14px}
+  .tick-bar .tick{flex:1;height:16px;border-radius:5px;background:var(--surface-2);border:1px solid var(--line-soft)}
+  .tick-bar .tick.on{background:linear-gradient(180deg,#FF922B,#F76707);border-color:#E8590C}
+  .home-hero{background:linear-gradient(150deg,#FF7A1A,#FF922B 55%,#FFC21C);border-radius:30px;padding:24px 22px;color:var(--accent-ink);box-shadow:0 18px 38px rgba(232,89,12,.28);position:relative;overflow:hidden}
+  .home-hero:after{content:"";position:absolute;right:-44px;top:-44px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.20)}
+  .home-hero .greeting{position:relative;z-index:1}
+  .home-hero h1{color:var(--accent-ink)}
+  .home-hero .muted{color:#5C2E05;font-weight:650}
+  .home-hero .avatar{border:3px solid rgba(255,255,255,.85)}
+  .friends-strip{display:flex;gap:16px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:none}
+  .friends-strip::-webkit-scrollbar{display:none}
+  .friend-bubble{flex:none;width:82px;text-align:center;color:var(--text)}
+  .friend-bubble:hover{text-decoration:none}
+  .friend-bubble .ring{display:flex;padding:3px;border-radius:50%;background:conic-gradient(from 210deg,var(--type,#F76707),#FFC21C,var(--type,#F76707));width:66px;height:66px;margin:0 auto}
+  .friend-bubble .ring .avatar{width:100%;height:100%;border:3px solid #FFF}
+  .friend-bubble .fname{display:block;font-weight:800;font-size:13.5px;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .friend-bubble .fstatus{display:block;font-size:12px;color:var(--muted);font-weight:650;line-height:1.3}
+  .friend-bubble .fstatus.done{color:var(--good)}
+  .landing{padding:14px 16px 56px}
+  .hero-band{background:linear-gradient(155deg,#FF7A1A,#FF922B 55%,#FFC21C);border-radius:34px;padding:30px 24px;color:var(--accent-ink);box-shadow:0 20px 42px rgba(232,89,12,.26);position:relative;overflow:hidden}
+  .hero-band:after{content:"";position:absolute;right:-60px;bottom:-80px;width:210px;height:210px;border-radius:50%;background:rgba(255,255,255,.18)}
+  .hero-band>*{position:relative;z-index:1}
+  .hero-mascot{width:132px;margin-bottom:14px}
+  .hero h1{color:var(--accent-ink)}
+  .hero .lede{color:#5C2E05;font-weight:600}
+  .type-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:22px 0}
+  @media(max-width:520px){.type-tiles{grid-template-columns:repeat(4,1fr);gap:8px}}
+  .type-tile{border-radius:18px;padding:13px 6px;text-align:center;font-weight:800;font-size:13px;background:var(--type-soft);color:var(--type-ink);border:1.5px solid rgba(255,255,255,.55)}
+  .type-tile svg{width:24px;height:24px;display:block;margin:0 auto 6px}
+  .how .how-ic{background:#FFF;border:1.5px solid rgba(255,255,255,.7);color:var(--accent-2)}
+  .auth-card{border-radius:28px}
+  .invite-banner{background:#FFF3BF;border:1.5px solid #F1D36B;color:#5C4300}
+  .preset{background:#FFF;border:2px solid var(--line-soft);min-height:104px}
+  .preset .preset-ic{background:var(--type-soft,var(--accent-soft));border:none;color:var(--type-ink,var(--accent-2));width:52px;height:52px;border-radius:17px}
+  .preset:hover{border-color:var(--type,var(--accent))}
+  .preset[aria-pressed="true"]{border-color:var(--type,var(--accent));background:var(--type-soft,var(--accent-soft))}
+  .sheet{background:var(--bg-2);border:1.5px solid var(--line-soft)}
+  .sheet-backdrop{background:rgba(59,32,8,.55)}
+  .toast{background:#2B1A0E;border:1.5px solid #2B1A0E;color:#FFF6E9}
+  .toast svg{color:#69DB7C}.toast.bad svg{color:#FFA8A8}
+  .sk{background:linear-gradient(100deg,#F7E8D2 40%,#FFF3E0 50%,#F7E8D2 60%);background-size:200% 100%}
+  .camera-area{background:#FFF;border:2px dashed #FFB25E}
+  .camera-area .cam-ic{background:linear-gradient(145deg,#FF7A1A,#FFC21C);color:var(--accent-ink)}
+  .cal-cell{background:#FFF;border:1.5px solid var(--line-soft);color:var(--muted);min-height:48px}
+  .cal-cell.done{background:var(--good-soft);border-color:#B2DFBC;color:var(--text)}
+  .cal-cell.partial{background:var(--accent-soft);border-color:#FFD8A8;color:var(--text)}
+  .cal-cell.today{box-shadow:inset 0 0 0 2.5px var(--accent-2)}
+  .stat-tile{background:#FFF;border:1.5px solid var(--line-soft)}
+  .stat-tile .v svg{fill:var(--accent)}
+  .invite-stat{background:var(--surface-2);border:1.5px solid var(--line-soft)}
+  .invite-stat .v svg{fill:var(--accent)}
+  .username-line{color:var(--accent-2)}
+  .avatar-edit{background:linear-gradient(145deg,#FF7A1A,#FFC21C);color:var(--accent-ink);border-color:#FFF6E9;width:40px;height:40px}
+  .celebrate{text-align:center;padding:28px 20px 8px}
+  .celebrate .mascot{width:190px;margin:0 auto}
+  .celebrate .big-day{font-size:92px;line-height:1;font-weight:900;color:var(--accent-2);letter-spacing:-.02em}
+  .celebrate .day-word{font-size:24px;font-weight:850;color:var(--accent-2)}
+  :focus-visible{outline:3px solid #A84302;outline-offset:2px}
+  @media(min-width:1024px){
+    .sidebar{background:rgba(255,253,248,.96);border-right:1.5px solid var(--line-soft)}
+    .sidebar a.navlink{color:var(--muted);min-height:50px}
+    .sidebar a.navlink:hover{background:var(--surface-2);color:var(--text)}
+    .sidebar a.navlink.active{background:var(--accent-soft);color:var(--accent-2);font-weight:850}
+    .sidebar a.navlink.record-link{background:linear-gradient(135deg,#FF7A1A,#FF922B);color:var(--accent-ink)}
+    .content{padding:30px 36px 70px}
+  }
+  @media(max-width:360px){.reps-huge{font-size:60px}.hero h1{font-size:34px}.type-tile{font-size:12px}}
+  @media(prefers-reduced-motion:reduce){.sk{animation:none}*{animation:none !important;transition:none !important;scroll-behavior:auto !important}}
 </style>
 </head>
 <body>
@@ -450,8 +582,65 @@ var FLAME_PATH = "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.
 function flameSvg(cls) {
   return '<svg class="' + (cls || "") + '" viewBox="0 0 24 24" aria-hidden="true"><path d="' + FLAME_PATH + '"/></svg>';
 }
+function logoSvg(cls) {
+  return '<svg class="logo-svg ' + (cls || "") + '" viewBox="0 0 512 512" aria-hidden="true">' +
+    '<rect width="512" height="512" rx="118" fill="#FF8A1E"/>' +
+    '<path d="M512 210v184a118 118 0 0 1-118 118H118A118 118 0 0 1 0 394V300c120 70 300 60 512-90z" fill="#FFC21C" opacity=".55"/>' +
+    '<path d="M256 18c26 44 64 62 64 104 0 30-28 52-64 52s-64-22-64-52c0-20 10-34 22-48 4 16 12 26 24 32-6-34 2-64 18-88z" fill="#E8590C"/>' +
+    '<ellipse cx="168" cy="252" rx="40" ry="58" fill="#2B1A0E"/>' +
+    '<path d="M402 196 312 262l92 8" fill="none" stroke="#2B1A0E" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M128 356c44 58 112 88 184 76 58-10 104-46 128-96" fill="none" stroke="#2B1A0E" stroke-width="44" stroke-linecap="round"/>' +
+    '<circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></svg>';
+}
+function mascotSvg(cls) {
+  return '<span class="mascot ' + (cls || "") + '" aria-hidden="true">' +
+    '<svg viewBox="0 0 640 560"><path d="M92 330c-42 8-66 34-70 74" fill="none" stroke="#E8590C" stroke-width="34" stroke-linecap="round"/>' +
+    '<path d="M548 300c42-16 62-44 62-84" fill="none" stroke="#E8590C" stroke-width="34" stroke-linecap="round"/>' +
+    '<g transform="translate(64,24)">' +
+    '<rect width="512" height="512" rx="150" fill="#FF8A1E"/>' +
+    '<path d="M512 210v152a150 150 0 0 1-150 150H150A150 150 0 0 1 0 362V300c120 70 300 60 512-90z" fill="#FFC21C" opacity=".55"/>' +
+    '<path d="M256 18c26 44 64 62 64 104 0 30-28 52-64 52s-64-22-64-52c0-20 10-34 22-48 4 16 12 26 24 32-6-34 2-64 18-88z" fill="#E8590C"/>' +
+    '<ellipse cx="168" cy="252" rx="40" ry="58" fill="#2B1A0E"/>' +
+    '<path d="M402 196 312 262l92 8" fill="none" stroke="#2B1A0E" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M128 356c44 58 112 88 184 76 58-10 104-46 128-96" fill="none" stroke="#2B1A0E" stroke-width="44" stroke-linecap="round"/>' +
+    '<circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></g></svg></span>';
+}
 function logoMark() {
-  return '<span class="logo-mark">' + flameSvg() + "</span>";
+  return '<span class="logo-mark">' + logoSvg() + "</span>";
+}
+var TYPE_COLORS = [
+  [/push|press-up/, "#E8590C", "#FFE8CC", "#A84302"],
+  [/cod|program|dev/, "#7048E8", "#EDE7FF", "#5F3DC4"],
+  [/read|book/, "#1971C2", "#E3F0FF", "#1864AB"],
+  [/gym|workout|lift|train/, "#D6336C", "#FFE3EE", "#A61E4D"],
+  [/stud|learn|school/, "#E8A100", "#FFF3BF", "#8A5A00"],
+  [/run|jog|walk|step/, "#2B8A3E", "#DFF5E3", "#1B6B3A"],
+  [/writ|journal|blog/, "#0C8599", "#D9F4F7", "#0B7285"]
+];
+function typeStyle(c) {
+  var a = String(activityOf(c) || "").toLowerCase();
+  for (var i = 0; i < TYPE_COLORS.length; i++) {
+    if (TYPE_COLORS[i][0].test(a)) return "--type:" + TYPE_COLORS[i][1] + ";--type-soft:" + TYPE_COLORS[i][2] + ";--type-ink:" + TYPE_COLORS[i][3];
+  }
+  var palette = [["#E8590C","#FFE8CC","#A84302"],["#7048E8","#EDE7FF","#5F3DC4"],["#1971C2","#E3F0FF","#1864AB"],["#D6336C","#FFE3EE","#A61E4D"],["#2B8A3E","#DFF5E3","#1B6B3A"]];
+  var h = 0; for (var j = 0; j < a.length; j++) h = (h * 31 + a.charCodeAt(j)) >>> 0;
+  var t = palette[h % palette.length];
+  return "--type:" + t[0] + ";--type-soft:" + t[1] + ";--type-ink:" + t[2];
+}
+function dotGridHtml(c) {
+  var total = Math.min(35, Math.max(7, c.durationDays || 30));
+  var done = Math.round(total * Math.min(1, (c.dayNumber || 0) / Math.max(1, c.durationDays || 30)));
+  var dots = "";
+  for (var i = 0; i < total; i++) dots += '<span class="dot' + (i < done ? " on" : "") + '"></span>';
+  return '<span class="dot-grid" aria-hidden="true">' + dots + "</span>";
+}
+function tickBarHtml(c) {
+  var best = Math.max(1, c.bestStreak || c.streak || 1);
+  var ticks = Math.min(20, best);
+  var filled = Math.round(ticks * Math.min(1, (c.streak || 0) / best));
+  var html = '<div class="tick-bar" role="img" aria-label="Streak ' + fmt(c.streak) + " of best " + fmt(best) + '">';
+  for (var i = 0; i < ticks; i++) html += '<span class="tick' + (i < filled ? " on" : "") + '"></span>';
+  return html + "</div>";
 }
 
 function esc(s) {
@@ -515,7 +704,7 @@ function niceDate(dateStr) {
   var d = new Date(dateStr + "T12:00:00Z");
   return d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
-var AVATAR_COLORS = ["#c2512c", "#7a5c2e", "#4d7a4a", "#7a4a63", "#4a6a7a", "#8a5a33", "#5f5a8a"];
+var AVATAR_COLORS = ["#B84A02", "#7A5C2E", "#2F7A3E", "#A61E4D", "#1864AB", "#8A5A00", "#5F3DC4"];
 function avatarHtml(user, cls) {
   cls = cls || "";
   var name = (user && user.name) || "?";
@@ -592,7 +781,7 @@ function vibrate(ms) { if (navigator.vibrate) { try { navigator.vibrate(ms || 12
 function toast(msg, bad) {
   var box = document.getElementById("toasts");
   var el = document.createElement("div");
-  el.className = "toast" + (bad ? " bad" : "");
+  el.className = "toast" + (bad ? " bad" : ""); el.setAttribute("role", "status");
   el.innerHTML = icon(bad ? "alert" : "check") + "<span>" + esc(msg) + "</span>";
   box.appendChild(el);
   setTimeout(function () { el.remove(); }, 4200);
@@ -677,7 +866,7 @@ function proofCardHtml(p, opts) {
     '<div class="proof-head">' + avatarHtml(p) +
     '<div class="grow"><div class="who">' + esc(p.name) + (p.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
     '<div class="meta">' + meta.join(" &middot; ") + "</div></div>" +
-    (p.reps ? '<span class="reps-chip">' + esc(owedText(p.reps, p)) + "</span>" : "") + "</div>" +
+    (p.reps ? '<span class="reps-chip" style="' + typeStyle(p) + '">' + esc(owedText(p.reps, p)) + "</span>" : "") + "</div>" +
     '<div class="video-wrap"><video preload="metadata" playsinline src="/api/proofs/' + encodeURIComponent(p.id) + '/video" aria-label="Proof video from ' + esc(p.name) + '"></video>' +
     '<button class="play-overlay" data-play aria-label="Play video from ' + esc(p.name) + '"><span class="play-circle">' + icon("play") + "</span></button></div>" +
     '<div class="proof-foot"><p class="proof-note">' + esc(p.note || "") + "</p>" +
@@ -871,22 +1060,22 @@ function memberStateHtml(c, m) {
 function viewHome() {
   var view = document.getElementById("view");
   view.innerHTML = skeletonView("home");
-  Promise.all([refreshChallenges(), api("/api/feed").catch(function () { return { proofs: [] }; })])
+  Promise.all([refreshChallenges(), api("/api/feed").catch(function () { return { proofs: [] }; }), api("/api/friends").catch(function () { return { friends: [] }; })])
     .then(function (results) {
       if (currentRoute().name !== "home") return;
-      drawHome(results[1].proofs || []);
+      drawHome(results[1].proofs || [], (results[2] && results[2].friends) || []);
     })
     .catch(function (err) { if (currentRoute().name === "home") errorView(err, viewHome); });
 }
-function drawHome(feed) {
+function drawHome(feed, friends) {
   var view = document.getElementById("view");
   var c = primary;
   var main = "";
-  main += '<div class="greeting">' + avatarHtml(me.user) +
+  main += '<section class="home-hero"><div class="greeting">' + avatarHtml(me.user) +
     '<div class="grow"><h1>' + greetingWord() + ", " + esc(firstName(me.user.name)) + "</h1>" +
     '<p class="muted small">' + (c && phaseOf(c) === "active"
       ? "Day " + c.dayNumber + ". " + esc(owedText(c.repsToday, c)) + " before midnight."
-      : "Here is where your challenge stands.") + "</p></div></div>";
+      : "Keep the streak alive with your friends.") + "</p></div></div></section>";
 
   if (c && c.nudgesForMe && c.nudgesForMe.length) {
     main += c.nudgesForMe.map(function (n) {
@@ -895,8 +1084,18 @@ function drawHome(feed) {
     api("/api/challenges/" + encodeURIComponent(c.id) + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
   }
 
+  var stripFriends = (friends || []).filter(function (f) { return f.isFriend; });
+  if (stripFriends.length) {
+    main += '<div class="section-head"><h2>Your people</h2><a class="small" href="#/friends" style="font-weight:800">Friends</a></div>' +
+      '<div class="friends-strip">' + stripFriends.map(function (f) {
+        var status = f.postedToday ? "Posted today" : "Not yet today";
+        return '<a class="friend-bubble" style="' + typeStyle({ activity: f.activity || "push-ups" }) + '" href="#/friends" aria-label="' + esc(f.name) + ", " + status + '">' +
+          '<span class="ring">' + avatarHtml(f) + '</span><span class="fname">' + esc(firstName(f.name)) + '</span>' +
+          '<span class="fstatus' + (f.postedToday ? " done" : "") + '">' + status + "</span></a>";
+      }).join("") + "</div>";
+  }
   if (!summaries || !summaries.length) {
-    main += '<div class="card empty"><div class="empty-ic">' + flameSvg() + "</div>" +
+    main += '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
       "<h2>No challenge yet</h2>" +
       '<p class="muted" style="margin:10px auto 22px;max-width:420px">Push-ups, coding, reading, anything. Start a challenge and send your friend the invite link, or join theirs with a code.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
@@ -912,7 +1111,7 @@ function drawHome(feed) {
       feed.map(function (p) { return proofCardHtml(p, { showChallenge: summaries && summaries.length > 1 }); }).join("");
   } else if (summaries && summaries.length) {
     main += '<div class="section-head"><h2>Proof from your people</h2></div>' +
-      '<div class="card empty"><div class="empty-ic">' + icon("video", "lg") + "</div>" +
+      '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
       "<h3>No proof videos yet</h3>" +
       '<p class="muted small" style="margin-top:8px">When you or your friend posts today\\'s video, it shows up here.</p></div>';
   }
@@ -920,9 +1119,10 @@ function drawHome(feed) {
   if (summaries && summaries.length) {
     main += '<div class="section-head"><h2>Your challenges</h2></div>' +
       summaries.map(function (s) {
-        return '<a class="challenge-row" href="#/challenge/' + encodeURIComponent(s.id) + '">' +
-          '<span style="color:var(--accent);display:flex">' + flameSvg() + "</span>" +
+        return '<a class="challenge-row" style="' + typeStyle(s) + '" href="#/challenge/' + encodeURIComponent(s.id) + '">' +
+          '<span class="type-ic">' + icon("target") + "</span>" +
           '<span class="grow"><span class="name">' + esc(s.name) + '</span><span class="sub" style="display:block">' + esc(summaryLine(s)) + "</span></span>" +
+          dotGridHtml(s) +
           (s.streak ? '<span class="chip warn">' + flameSvg() + fmt(s.streak) + "</span>" : "") +
           '<span class="chev">' + icon("chevR") + "</span></a>";
       }).join("") +
@@ -972,6 +1172,10 @@ function streakCardHtml(c, compact) {
     '<div class="streak-flame">' + flameSvg() + '<span class="count">' + fmt(c.streak) + "</span></div>" +
     '<div class="grow" style="min-width:0"><h2 style="font-size:22px">' + esc(title) + "</h2>" +
     '<p class="muted small" style="margin-top:3px">' + esc(sub) + "</p></div></div>" +
+    tickBarHtml(c) +
+    '<p class="muted small" style="margin-top:8px">' + (c.bestStreak && c.streak < c.bestStreak
+      ? fmt(c.bestStreak - c.streak) + " more " + ((c.bestStreak - c.streak) === 1 ? "day" : "days") + " to beat your best."
+      : "This is your best streak so far. Keep it going.") + "</p>" +
     weekRowHtml(c.week) + (compact ? "" : hourglass) + "</section>" + (compact ? hourglass : "");
 }
 function todayCardHtml(c) {
@@ -981,7 +1185,7 @@ function todayCardHtml(c) {
   var head = '<div class="row" style="justify-content:space-between;gap:10px"><span class="chip">' + esc(c.name) + "</span>" +
     '<a class="small" href="#/challenge/' + encodeURIComponent(c.id) + '" style="font-weight:700">Challenge details</a></div>';
   if (phase === "before") {
-    return '<section class="today-card stack" style="gap:14px">' + head +
+    return '<section class="today-card stack" style="gap:14px;' + typeStyle(c) + '">' + head +
       '<div><p class="muted" style="font-weight:650">Starts ' + esc(niceDate(c.startDate)) + '</p>' +
       '<div class="reps-huge">' + fmt(c.startReps || 1) + "</div>" +
       "<p><strong>" + esc(owedUnitLine(c)) + " on day 1</strong>, then " + (c.dailyIncrease == null ? 1 : c.dailyIncrease) +
@@ -1003,7 +1207,7 @@ function todayCardHtml(c) {
   if (out) action = '<div class="warn-box">' + icon("alert") + "<span>You missed a day, so you are out of this one. You can still watch and give kudos.</span></div>";
   else if (done) action = '<a class="btn good big block" href="#/record">' + icon("check") + "Done today. Replace video</a>";
   else action = '<a class="btn primary big block" href="#/record">' + icon("camera") + "Record proof</a>";
-  return '<section class="today-card">' + head +
+  return '<section class="today-card" style="' + typeStyle(c) + '">' + head +
     '<div class="today-top" style="margin-top:16px"><div><p class="muted" style="font-weight:650">Today you owe</p>' +
     '<div class="reps-huge">' + fmt(c.repsToday) + "</div>" +
     '<p style="font-weight:750;font-size:18px">' + esc(owedUnitLine(c)) + "</p></div>" +
@@ -1047,7 +1251,7 @@ function openCreateSheet(opponent) {
     '<p class="muted small">What is the challenge? Pick one, or make your own. Proof is still a video every night.</p>' +
     '<p class="step-note">Step 1 of 2</p>' +
     '<div class="preset-grid">' + CHALLENGE_PRESETS.map(function (preset) {
-      return '<button type="button" class="preset" data-preset="' + preset.id + '" aria-pressed="false">' +
+      return '<button type="button" class="preset" style="' + typeStyle({ activity: preset.activity || preset.label }) + '" data-preset="' + preset.id + '" aria-pressed="false">' +
         '<span class="preset-ic">' + icon(preset.icon) + "</span>" + esc(preset.label) + "</button>";
     }).join("") + "</div>" +
     (chosenOpponent
@@ -1252,7 +1456,7 @@ function drawFriends(data) {
   }
 
   if (!friends.length) {
-    html += '<div class="card empty"><div class="empty-ic">' + icon("users", "lg") + "</div>" +
+    html += '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
       "<h2>No friends yet</h2>" +
       '<p class="muted" style="margin:10px auto 22px;max-width:420px">Send your invite link above. When they make an account, you become friends here and you can challenge each other.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
@@ -1511,9 +1715,7 @@ function drawRecord() {
     xhr.onload = function () {
       if (xhr.status >= 200 && xhr.status < 300) {
         vibrate([15, 40, 15]);
-        toast("Proof posted. Day " + current.dayNumber + " is in the bag.");
-        location.hash = "#/home";
-        if (currentRoute().name === "home") route();
+        openCelebration(current);
       } else {
         var msg = "Upload failed. Try again.";
         try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
@@ -1528,6 +1730,21 @@ function drawRecord() {
       syncChallenge();
     }
     xhr.send(form);
+  };
+}
+function openCelebration(c) {
+  var sheet = openSheet(
+    '<div class="celebrate">' + mascotSvg() +
+    '<div class="big-day">' + fmt(c.dayNumber) + '</div><div class="day-word">day streak</div>' +
+    '<p class="muted" style="margin:14px auto 4px;max-width:340px">Proof posted. Day ' + fmt(c.dayNumber) +
+    " is in the bag. See you tomorrow for one more.</p>" +
+    weekRowHtml(c.week) +
+    '<button class="btn primary big block" id="celebrate-done" style="margin-top:22px">Back to Home</button></div>',
+    "Proof posted");
+  sheet.querySelector("#celebrate-done").onclick = function () {
+    closeSheet();
+    location.hash = "#/home";
+    if (currentRoute().name === "home") route();
   };
 }
 /* ---------- history ---------- */
@@ -1722,7 +1939,7 @@ function drawProfile(p) {
         '<button class="btn" data-join>Join with code</button></div></div>') +
     '<div class="card flat" style="padding:8px 20px">' +
     '<a href="/privacy" class="row" style="padding:14px 0;color:var(--text);font-weight:700">Privacy<span class="grow"></span><span class="chev" style="color:var(--faint)">' + icon("chevR") + "</span></a>" +
-    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v3</span></div></div>' +
+    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v4</span></div></div>' +
     '<button class="btn block danger" id="sign-out">' + icon("logout", "sm") + "Sign out</button></div>";
   view.querySelectorAll("svg").forEach(function (svg) {
     if (!svg.classList.contains("ic")) { svg.style.width = "22px"; svg.style.height = "22px"; svg.style.fill = "var(--accent)"; }
@@ -2007,7 +2224,7 @@ function drawChallenge(c) {
   if (phase === "active") startCountdown(c.msToMidnight);
 }
 /* ---------- signed out ---------- */
-var authMode = "signin";
+var authMode = "create";
 function renderSignedOut(invite, userInvite) {
   stopCountdown();
   var inviteHtml = "";
@@ -2015,8 +2232,8 @@ function renderSignedOut(invite, userInvite) {
     inviteHtml = '<div class="invite-banner"><div class="row">' +
       '<span style="color:var(--accent-2);display:flex">' + icon("users", "lg") + "</span>" +
       '<div><strong>' + esc(invite.ownerName) + "</strong> invited you to <strong>" + esc(invite.name) + "</strong>." +
-      '<div class="small" style="color:#ffc9a8;margin-top:3px">Starts ' + esc(shortDate(invite.startDate)) + ". Day 1 is " +
-      esc(owedText(invite.startReps || 1, invite)) + ". Sign in below and you are in.</div></div></div></div>";
+      '<div class="small" style="color:#5C4300;margin-top:3px">Starts ' + esc(shortDate(invite.startDate)) + ". Day 1 is " +
+      esc(owedText(invite.startReps || 1, invite)) + ". Create your account below and you are in.</div></div></div></div>";
   }
   var demo = "";
   if (me.demoAllowed) {
@@ -2033,43 +2250,44 @@ function renderSignedOut(invite, userInvite) {
     '<a class="logo" href="/">' + logoMark() + "One More</a>" +
     '<a href="/privacy" class="muted small" style="font-weight:700">Privacy</a></div>' +
     inviteHtml +
-    '<div class="landing-grid">' + (userInvite ? userInviteHeroHtml(userInvite) : '<section class="hero">' +
-    '<div class="hero-flame">' + flameSvg() + "</div>") +
-    (userInvite ? "" : "<h1>One push-up today.<br>365 on the last day.</h1>" +
-    '<p class="lede">You and your best friend, one challenge for the whole of 2027. Push-ups, coding, reading, anything. Every night you post a video as proof. No video, no day.</p>') +
-    (userInvite ? "" : '<div class="numbers">') +
-    (userInvite ? "" : '<div class="number-tile"><div class="n">Day 1<span>: 1</span></div><div class="t">One push-up on January 1</div></div>') +
-    (userInvite ? "" : '<div class="number-tile"><div class="n">+1<span> daily</span></div><div class="t">One more every single day</div></div>') +
-    (userInvite ? "" : '<div class="number-tile"><div class="n">66,795</div><div class="t">Total push-ups each in the year</div></div></div>') +
+    '<div class="landing-grid">' + (userInvite ? userInviteHeroHtml(userInvite) : '<section class="hero"><div class="hero-band">' +
+    '<div class="hero-mascot">' + mascotSvg() + "</div>") +
+    (userInvite ? "" : "<h1>Keep a streak with your friends.</h1>" +
+    '<p class="lede">Challenge each other to anything in 2027. Push-ups, coding, reading, gym, whatever you two pick. Post a video as proof every night, keep the flame alive, and whoever misses a day loses.</p>') +
+    (userInvite ? "" : '<div class="type-tiles" aria-label="Challenge ideas">' +
+      [["dumbbell","Push-ups","push-ups"],["code","Coding","coding"],["book","Reading","reading"],["target","Gym","gym"],["study","Study","studying"],["run","Running","running"],["pen","Writing","writing"],["plus","Anything","custom"]].map(function (t) {
+        return '<span class="type-tile" style="' + typeStyle({ activity: t[2] }) + '">' + icon(t[0]) + t[1] + "</span>";
+      }).join("") + "</div>") +
     (userInvite ? "" : '<ul class="how">') +
     (userInvite ? "" : '<li><span class="how-ic">' + icon("users") + "</span><span><strong>Pick your person.</strong> Start a challenge and send your friend the invite link.</span></li>") +
     (userInvite ? "" : '<li><span class="how-ic">' + icon("camera") + "</span><span><strong>Post proof every night.</strong> A short video before midnight, or the day does not count.</span></li>") +
     (userInvite ? "" : '<li><span class="how-ic">' + icon("bell") + "</span><span><strong>Nudge each other.</strong> See who has posted and who is cutting it close.</span></li>") +
-    (userInvite ? "" : '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> Loser buys dinner. Winner picks the place.</span></li></ul>") +
+    (userInvite ? "" : '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> You pick the stake together. Loser pays it.</span></li></ul></div>") +
     (userInvite ? "" : "</section>") +
-    '<section class="card auth-card" aria-label="Sign in">' +
-    '<h2 id="auth-title">' + (userInvite ? "Join " + esc(firstName(userInvite.user.name)) + " on One More" : "Welcome back") + "</h2>" +
+    '<section class="card auth-card" aria-label="Create account or sign in">' +
+    '<h2 id="auth-title">' + (userInvite ? "Join " + esc(firstName(userInvite.user.name)) + " on One More" : "Create your account") + "</h2>" +
     '<p class="muted small" id="auth-sub" style="margin-bottom:20px">' +
     (userInvite
-      ? "Create an account or sign in. You become friends with " + esc(firstName(userInvite.user.name)) + " straight away."
-      : "Sign in to see today's reps and your streak.") + "</p>" +
+      ? "Create your account and you become friends with " + esc(firstName(userInvite.user.name)) + " straight away."
+      : "One account, then challenge a friend or join theirs.") + "</p>" +
     google +
-    '<div class="seg" role="group" aria-label="Sign in or create account" style="margin-bottom:18px">' +
-    '<button type="button" id="tab-signin" aria-pressed="true">Sign in</button>' +
-    '<button type="button" id="tab-create" aria-pressed="false">Create account</button></div>' +
+    '<div class="seg" role="group" aria-label="Create account or sign in" style="margin-bottom:18px">' +
+    '<button type="button" id="tab-create" aria-pressed="true">Create account</button>' +
+    '<button type="button" id="tab-signin" aria-pressed="false">Sign in</button></div>' +
     '<form id="auth-form" novalidate><div class="form-grid" style="margin-top:0">' +
-    '<div id="name-field" hidden><label class="field" for="auth-name">Your name</label>' +
-    '<input class="input" id="auth-name" autocomplete="name" maxlength="60" placeholder="What your friend calls you">' +
+    '<div id="name-field"><label class="field" for="auth-name">Your name</label>' +
+    '<input class="input" id="auth-name" autocomplete="name" maxlength="60" placeholder="What your friend calls you" aria-describedby="name-err">' +
     '<p class="field-err" id="name-err" hidden></p></div>' +
     '<div><label class="field" for="auth-email">Email</label>' +
-    '<input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">' +
+    '<input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" aria-describedby="email-err">' +
     '<p class="field-err" id="email-err" hidden></p></div>' +
     '<div><label class="field" for="auth-password">Password</label>' +
-    '<div class="pw-wrap"><input class="input" id="auth-password" type="password" autocomplete="current-password" placeholder="Your password">' +
+    '<div class="pw-wrap"><input class="input" id="auth-password" type="password" autocomplete="new-password" placeholder="At least 8 characters" aria-describedby="password-hint password-err">' +
+    '<p class="muted small" id="password-hint" style="margin-top:6px">At least 8 characters.</p>' +
     '<button type="button" class="pw-toggle" id="pw-toggle" aria-label="Show password">' + icon("eye") + "</button></div>" +
     '<p class="field-err" id="password-err" hidden></p></div>' +
     '<div id="auth-error"></div>' +
-    '<button type="submit" class="btn primary big block" id="auth-submit">Sign in</button>' +
+    '<button type="submit" class="btn primary big block" id="auth-submit">Create account</button>' +
     "</div></form>" +
     '<p class="muted small" style="margin-top:16px">Forgot your password? Sign in with Google or message Fawaz. We cannot email reset links yet.</p>' +
     demo +
@@ -2104,10 +2322,10 @@ function setAuthMode(mode) {
   document.getElementById("name-field").hidden = !create;
   document.getElementById("auth-title").textContent = create ? "Create your account" : "Welcome back";
   document.getElementById("auth-sub").textContent = pendingInviteUsername
-    ? "Create an account or sign in. You become friends straight away."
+    ? "Create your account and you become friends straight away."
     : create
       ? "One account, then start or join a challenge."
-      : "Sign in to see today's reps and your streak.";
+      : "Sign in to see today and your streak.";
   document.getElementById("auth-submit").textContent = create ? "Create account" : "Sign in";
   document.getElementById("auth-password").setAttribute("autocomplete", create ? "new-password" : "current-password");
   document.getElementById("auth-password").placeholder = create ? "At least 8 characters" : "Your password";
@@ -2118,6 +2336,11 @@ function fieldError(id, msg) {
   if (!el) return;
   el.textContent = msg || "";
   el.hidden = !msg;
+  var input = document.querySelector('[aria-describedby~="' + id + '"]');
+  if (input) {
+    if (msg) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+  }
 }
 function wireAuthForm() {
   document.getElementById("tab-signin").onclick = function () { setAuthMode("signin"); };
@@ -2145,7 +2368,11 @@ function wireAuthForm() {
     if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { fieldError("email-err", "That email does not look right."); ok = false; }
     if (!password) { fieldError("password-err", "Type your password."); ok = false; }
     else if (authMode === "create" && password.length < 8) { fieldError("password-err", "Use at least 8 characters."); ok = false; }
-    if (!ok) return;
+    if (!ok) {
+      var firstBad = document.querySelector('#auth-form [aria-invalid="true"]');
+      if (firstBad) firstBad.focus();
+      return;
+    }
     var btn = document.getElementById("auth-submit");
     btn.disabled = true;
     btn.textContent = authMode === "create" ? "Creating account..." : "Signing in...";
@@ -2225,9 +2452,9 @@ function initGoogleSignIn() {
       }
     });
     google.accounts.id.renderButton(holder, {
-      theme: "filled_black",
+      theme: "outline",
       size: "large",
-      text: "signin_with",
+      text: "continue_with",
       shape: "pill",
       width: Math.min(380, holder.clientWidth || 320)
     });
@@ -2477,25 +2704,25 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy - One More</title>
 <meta name="description" content="What One More stores, who can see your videos, and how to ask for your data to be deleted.">
-<meta name="theme-color" content="#171210">
+<meta name="theme-color" content="#FF8A1E">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
-  body{background:#171210;color:#f8f1e7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;margin:0}
+  body{background:#FFF6E9;color:#2B1A0E;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;margin:0}
   main{max-width:640px;margin:0 auto;padding:26px 20px 70px}
   h1{font-size:32px;margin:0 0 8px;font-weight:850}
   h2{font-size:19px;margin:30px 0 8px}
   p,li{margin:0 0 10px}
-  .muted{color:#bda995}
-  a{color:#ff8a4c}
-  .logo{display:inline-flex;align-items:center;gap:9px;font-weight:850;font-size:19px;color:#f8f1e7;text-decoration:none;margin-bottom:30px}
-  .logo-mark{width:34px;height:34px;border-radius:10px;background:#2e241b;border:1px solid #3d3025;display:flex;align-items:center;justify-content:center}
-  .logo-mark svg{width:20px;height:20px;fill:#ff6b2c}
-  .card{background:#241c16;border:1px solid #2f251c;border-radius:20px;padding:22px 24px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+  .muted{color:#6B4A33}
+  a{color:#A84302}
+  .logo{display:inline-flex;align-items:center;gap:9px;font-weight:850;font-size:19px;color:#2B1A0E;text-decoration:none;margin-bottom:30px}
+  .logo-mark{width:40px;height:40px;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center}
+  .logo-mark svg{width:100%;height:100%}
+  .card{background:#FFFFFF;border:1.5px solid #F3E2C8;border-radius:24px;padding:22px 24px;box-shadow:0 5px 16px rgba(146,64,14,.10)}
 </style>
 </head>
 <body>
 <main>
-<a class="logo" href="/"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></span>One More</a>
+<a class="logo" href="/"><span class="logo-mark"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="118" fill="#FF9E1B"/><path d="M256 18c26 44 64 62 64 104 0 30-28 52-64 52s-64-22-64-52c0-20 10-34 22-48 4 16 12 26 24 32-6-34 2-64 18-88z" fill="#E8590C"/><ellipse cx="168" cy="252" rx="40" ry="58" fill="#2B1A0E"/><path d="M402 196 312 262l92 8" fill="none" stroke="#2B1A0E" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/><path d="M128 356c44 58 112 88 184 76 58-10 104-46 128-96" fill="none" stroke="#2B1A0E" stroke-width="44" stroke-linecap="round"/></svg></span>One More</a>
 <h1>Privacy</h1>
 <p class="muted">Last updated 28 December 2026.</p>
 <p>One More is a small challenge app for you and your friend. You sign in with Google or with an email and password, start a challenge together for push-ups, coding, reading or anything else, and post a short video every day as proof. This page says what the app stores and who can see it.</p>
@@ -2528,7 +2755,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 
 <h2>Questions</h2>
 <p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
-<p class="muted" style="margin-top:34px">One More v3</p>
+<p class="muted" style="margin-top:34px">One More v4</p>
 </main>
 </body>
 </html>`;

@@ -1297,7 +1297,7 @@ export default {
         const page = HTML
           .replace("<title>One More</title>", `<title>${escHtml(title)}</title>`)
           .replace(
-            '<meta name="description" content="One challenge with your best friend. Video proof every night. No video, no day.">',
+            '<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every night. No video, no day.">',
             `<meta name="description" content="${escHtml(description)}">\n${og}`
           );
         return new Response(page, {

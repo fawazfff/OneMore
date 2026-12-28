@@ -1,6 +1,8 @@
 # One More
 
-You and your best friend. One challenge for 2027.
+Keep a streak with your friends. Any challenge for 2027, video proof every night, miss a day and you lose.
+
+Live: https://one-more.fawazsibrahim.workers.dev
 
 Day 1 (January 1): one push-up. Every day after that, one more. Day 365 is 365 push-ups, which is 66,795 push-ups each in one year. Every night you post a video of you doing them. No video, no day. Miss a day and you lose. Loser buys dinner, winner picks the place.
 
