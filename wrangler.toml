@@ -11,9 +11,9 @@ ALLOW_DEMO_LOGIN = "0"
 [[d1_databases]]
 binding = "DB"
 database_name = "one-more-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "1c040fba-58cf-4234-8a46-9b7918f46160"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "VIDEOS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "3e938e8a73f04088be75aca21872f91d"
