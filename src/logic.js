@@ -1,0 +1,150 @@
+// Pure challenge maths. No I/O, so it can be unit tested with plain node.
+
+export const DURATION_DAYS = 365;
+
+const DAY_MS = 86400000;
+
+export function parseDate(str) {
+  const [y, m, d] = str.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+export function formatDateUTC(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function addDays(dateStr, n) {
+  return formatDateUTC(parseDate(dateStr) + n * DAY_MS);
+}
+
+// Day 1 is the start date itself.
+export function dayNumber(startDate, dateStr) {
+  return Math.round((parseDate(dateStr) - parseDate(startDate)) / DAY_MS) + 1;
+}
+
+export function endDate(startDate, durationDays = DURATION_DAYS) {
+  return addDays(startDate, durationDays - 1);
+}
+
+// Reps owed on a given day: startReps on day 1, plus dailyIncrease each day after.
+export function repsForDay(day, startReps = 1, dailyIncrease = 1) {
+  if (day < 1) return 0;
+  return startReps + (day - 1) * dailyIncrease;
+}
+
+// Total reps owed across the whole challenge (arithmetic series).
+export function totalReps(durationDays = DURATION_DAYS, startReps = 1, dailyIncrease = 1) {
+  const first = repsForDay(1, startReps, dailyIncrease);
+  const last = repsForDay(durationDays, startReps, dailyIncrease);
+  return (durationDays * (first + last)) / 2;
+}
+
+// The calendar date (YYYY-MM-DD) right now in a given IANA timezone.
+export function dateInTimezone(now, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t) => parts.find((p) => p.type === t).value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+// Milliseconds until midnight at the end of today in the given timezone.
+export function msUntilMidnight(now, timeZone) {
+  const today = dateInTimezone(now, timeZone);
+  const tomorrow = addDays(today, 1);
+  return zonedMidnightUtc(tomorrow, timeZone) - now.getTime();
+}
+
+// UTC timestamp of midnight (00:00) on dateStr in timeZone.
+export function zonedMidnightUtc(dateStr, timeZone) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  let guess = Date.UTC(y, m - 1, d);
+  // Two passes settle the offset, including around DST changes.
+  for (let i = 0; i < 2; i++) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(new Date(guess));
+    const get = (t) => Number(parts.find((p) => p.type === t).value);
+    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second"));
+    guess += Date.UTC(y, m - 1, d) - asUtc;
+  }
+  return guess;
+}
+
+// Team streak: consecutive days where every active member posted.
+// Counts back from today if today is already complete, else from yesterday,
+// so the streak does not read as broken while today is still in play.
+export function teamStreak(completeDates, todayStr, startDate) {
+  const set = completeDates instanceof Set ? completeDates : new Set(completeDates);
+  let cursor = set.has(todayStr) ? todayStr : addDays(todayStr, -1);
+  let streak = 0;
+  while (cursor >= startDate && set.has(cursor)) {
+    streak++;
+    cursor = addDays(cursor, -1);
+  }
+  return streak;
+}
+
+// Work out each member's standing.
+// members: [{ userId, joinedDate, proofDates: [YYYY-MM-DD, ...] }]
+// A member is out if they missed a full day: a date from when they were in
+// (join date or challenge start, whichever is later) up to yesterday with no proof.
+export function evaluateMembers(members, challenge, todayStr) {
+  const { startDate, durationDays = DURATION_DAYS, startReps = 1, dailyIncrease = 1 } = challenge;
+  const end = endDate(startDate, durationDays);
+  const lastFullDay = todayStr > end ? end : addDays(todayStr, -1);
+
+  const evaluated = members.map((member) => {
+    const proofs = new Set(member.proofDates);
+    const from = member.joinedDate > startDate ? member.joinedDate : startDate;
+    let outDate = null;
+    for (let d = from; d <= lastFullDay; d = addDays(d, 1)) {
+      if (!proofs.has(d)) { outDate = d; break; }
+    }
+    let repsDone = 0;
+    for (const d of proofs) {
+      const day = dayNumber(startDate, d);
+      if (day >= 1 && day <= durationDays) repsDone += repsForDay(day, startReps, dailyIncrease);
+    }
+    return {
+      userId: member.userId,
+      out: outDate !== null,
+      outDate,
+      repsDone,
+      daysPosted: proofs.size,
+      postedToday: proofs.has(todayStr),
+    };
+  });
+
+  // Winner: the last one standing. If everyone is out, whoever lasted longest
+  // wins, unless two or more went out on the same final day (then nobody wins).
+  let winnerId = null;
+  if (evaluated.length >= 2) {
+    const standing = evaluated.filter((m) => !m.out);
+    if (standing.length === 1 && evaluated.some((m) => m.out)) {
+      winnerId = standing[0].userId;
+    } else if (standing.length === 0) {
+      const latest = evaluated.map((m) => m.outDate).sort().at(-1);
+      const lasted = evaluated.filter((m) => m.outDate === latest);
+      if (lasted.length === 1) winnerId = lasted[0].userId;
+    }
+  }
+
+  // Dates where every member who was in by then posted. Used for the streak.
+  const completeDates = [];
+  const streakEnd = todayStr > end ? end : todayStr;
+  for (let d = startDate; d <= streakEnd; d = addDays(d, 1)) {
+    const active = members.filter((m) => m.joinedDate <= d);
+    if (active.length >= 1 && active.every((m) => m.proofDates.includes(d))) {
+      completeDates.push(d);
+    }
+  }
+
+  return { members: evaluated, winnerId, completeDates };
+}

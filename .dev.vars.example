@@ -1,0 +1,6 @@
+# Copy this file to .dev.vars for local testing. Never commit .dev.vars.
+ALLOW_DEMO_LOGIN=1
+SESSION_SECRET=local-dev-only-change-me
+# Fill these in when you have a Google OAuth client (see README).
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=

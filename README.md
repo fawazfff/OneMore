@@ -1,0 +1,106 @@
+# One More
+
+You and your best friend. One challenge for 2027.
+
+Day 1 (January 1): one push-up. Every day after that, one more. Day 365 is 365 push-ups, which is 66,795 push-ups each in one year. Every night you post a video of you doing them. No video, no day. Miss a day and you lose. Loser buys dinner, winner picks the place.
+
+The app shows today's number, who has posted, the team streak flame, and how long is left until midnight. You record or pick a video, post it, and your friend can watch it. Videos are capped at 20MB and the app says so before you upload.
+
+## Stack
+
+Everything runs on Cloudflare, in one place:
+
+- One Cloudflare Worker serves the app and the API (`src/index.js`, `src/ui.js`)
+- D1 for users, challenges, members, proofs and nudges (`migrations/0001_init.sql`)
+- Workers KV for the video files, behind a small adapter in `src/storage.js` so R2 can replace it later. KV is used because it works on the free plan with no payment method on the account. R2 needs a payment method.
+- Google sign-in, server side, with an httpOnly session cookie
+- No build step and no frontend framework. Vanilla JS.
+
+## Run it locally
+
+```sh
+npm install
+cp .dev.vars.example .dev.vars
+npm run db:migrate:local
+npm run dev
+```
+
+Open http://127.0.0.1:8787. The local `.dev.vars` turns on demo login, so you can sign in as Fawaz in one browser and as Friend in a private window, create a challenge that starts today, join with the invite link, and post videos. Demo login only works while `ALLOW_DEMO_LOGIN=1` and it is off in production.
+
+Tests:
+
+```sh
+npm test          # unit tests for reps, streaks and timezone day boundaries
+npm run test:e2e  # needs the dev server running; exercises login, create, join, upload, streak, history, permissions
+```
+
+## Deploy to Cloudflare
+
+You need a free Cloudflare account. No card is needed for Workers, D1 or KV on the free plan.
+
+```sh
+npx wrangler login
+
+# 1. Create the database. Copy the database_id it prints into wrangler.toml.
+npx wrangler d1 create one-more-db
+
+# 2. Create the KV namespace for videos. Copy the id it prints into wrangler.toml
+#    as the VIDEOS binding id.
+npx wrangler kv namespace create VIDEOS
+
+# 3. Create the tables in the live database.
+npm run db:migrate:remote
+
+# 4. Set the session secret (any long random string).
+npx wrangler secret put SESSION_SECRET
+
+# 5. Deploy. This prints your live URL, like https://one-more.<your-subdomain>.workers.dev
+npm run deploy
+```
+
+Demo login is already off in production (`ALLOW_DEMO_LOGIN = "0"` in `wrangler.toml`). Leave it off once the app is live.
+
+## Turn on Google sign-in
+
+Google needs the live URL first, because the redirect URI has to match exactly. So deploy once, then:
+
+1. Go to https://console.cloud.google.com and create a project, for example "One More".
+2. Open "APIs and Services", then "OAuth consent screen". Pick External, fill in the app name "One More" and your email, and save. Add yourself and your friend as test users, or publish the app.
+3. Open "Credentials", then "Create credentials", then "OAuth client ID". Pick "Web application".
+4. Under "Authorized redirect URIs" add your live callback URL:
+   `https://one-more.<your-subdomain>.workers.dev/auth/google/callback`
+   If you test Google sign-in locally too, also add `http://127.0.0.1:8787/auth/google/callback`.
+5. Copy the client ID and client secret it gives you, then set them as secrets:
+
+```sh
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+npm run deploy
+```
+
+Open the live URL and sign in with Google. Create the real challenge starting 2027-01-01 and send your friend the invite link.
+
+## How the rules work in the app
+
+- The deadline is midnight in the challenge timezone (Africa/Lagos by default). The today screen counts down to it, with an hourglass warning in the last 4 hours if someone has not posted.
+- The flame is the team streak: consecutive days where everyone in the challenge posted. At 100 it becomes the hundred symbol.
+- One video per person per day. You can replace today's video any time before midnight.
+- Miss a full day after the start and you are out. The last person standing wins, picks the restaurant in the app, and dinner is owed. If everyone goes out, whoever lasted longest wins.
+- A rematch button on a finished challenge starts a fresh one the next day with a new invite link.
+- Nudge sends a note your friend sees next time they open the challenge. There are no push notifications or emails.
+
+## Limits worth knowing
+
+- Videos are capped at 20MB. A one minute phone video at normal quality is usually fine. Long or 4K videos will need a shorter take or lower camera quality.
+- KV storage on the free plan is 1GB total, and each video read counts against daily limits. Two people posting daily for a year will outgrow the free tier at some point. When that happens, enable R2 (needs a payment method, then it is cheap) and swap the adapter in `src/storage.js`. The rest of the app does not change.
+- Only members of a challenge can watch its videos. Every video request checks membership on the server.
+
+## Files
+
+- `src/index.js` the Worker: pages, API, Google OAuth, sessions, uploads
+- `src/ui.js` the whole frontend (HTML, CSS, vanilla JS), PWA manifest and icons
+- `src/logic.js` pure challenge maths: reps, totals, streaks, timezone boundaries
+- `src/storage.js` video storage adapter (KV now, R2 later)
+- `migrations/0001_init.sql` database schema
+- `test/logic.test.js` unit tests, `test/e2e.mjs` end to end checks
+- `wrangler.toml` Cloudflare config. Fill in the D1 and KV ids before deploying.
