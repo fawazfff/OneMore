@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   dayNumber, repsForDay, totalReps, endDate, dateInTimezone,
   msUntilMidnight, teamStreak, evaluateMembers,
+  bestStreak, personalStreak, weekOf,
 } from "../src/logic.js";
 
 test("reps owed: day 1 is 1, day 60 is 60, day 365 is 365", () => {
@@ -105,4 +106,37 @@ test("complete dates need every active member", () => {
     { userId: "b", joinedDate: "2027-01-01", proofDates: ["2027-01-01"] },
   ], challenge, "2027-01-02");
   assert.deepEqual(completeDates, ["2027-01-01"]);
+});
+
+test("best streak finds the longest run, gaps and duplicates aside", () => {
+  assert.equal(bestStreak([]), 0);
+  assert.equal(bestStreak(["2027-01-05"]), 1);
+  assert.equal(bestStreak([
+    "2027-01-03", "2027-01-01", "2027-01-02", "2027-01-02",
+    "2027-01-10", "2027-01-11", "2027-01-12", "2027-01-13",
+    "2027-02-01",
+  ]), 4);
+  // Runs can cross a month boundary.
+  assert.equal(bestStreak(["2027-01-30", "2027-01-31", "2027-02-01"]), 3);
+});
+
+test("personal streak counts back from today or yesterday", () => {
+  const dates = ["2027-01-01", "2027-01-02", "2027-01-03"];
+  assert.equal(personalStreak(dates, "2027-01-03"), 3);
+  assert.equal(personalStreak(dates, "2027-01-04"), 3);
+  assert.equal(personalStreak(dates, "2027-01-05"), 0);
+  assert.equal(personalStreak([], "2027-01-03"), 0);
+  assert.equal(personalStreak(["2027-01-01", "2027-01-03"], "2027-01-03"), 1);
+});
+
+test("week of a date runs Monday to Sunday", () => {
+  // 2027-01-01 is a Friday.
+  assert.deepEqual(weekOf("2027-01-01"), [
+    "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31",
+    "2027-01-01", "2027-01-02", "2027-01-03",
+  ]);
+  // A Monday starts its own week, a Sunday ends the week before it.
+  assert.equal(weekOf("2026-12-28")[0], "2026-12-28");
+  assert.equal(weekOf("2027-01-03")[6], "2027-01-03");
+  assert.equal(weekOf("2027-01-03")[0], "2026-12-28");
 });

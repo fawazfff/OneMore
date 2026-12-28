@@ -10,7 +10,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply one-more-db --remote",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --local --port 8787",
-    "test": "node --test test/logic.test.js test/google-auth.test.js",
+    "test": "node --test test/logic.test.js test/google-auth.test.js test/password.test.js",
     "test:e2e": "node test/e2e.mjs"
   },
   "type": "module",

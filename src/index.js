@@ -4,9 +4,13 @@
 import {
   DURATION_DAYS, addDays, dayNumber, endDate, repsForDay, totalReps,
   dateInTimezone, msUntilMidnight, teamStreak, evaluateMembers,
+  bestStreak, personalStreak, weekOf,
 } from "./logic.js";
 import { KvVideoStorage, MAX_VIDEO_BYTES } from "./storage.js";
 import { verifyGoogleIdToken } from "./google-auth.js";
+import {
+  normalizeEmail, isValidEmail, validatePassword, hashPassword, verifyPassword,
+} from "./password.js";
 import { HTML, PRIVACY_HTML, MANIFEST, ICON_SVG, SERVICE_WORKER } from "./ui.js";
 import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
 
@@ -108,7 +112,7 @@ async function challengeState(env, challenge, user, origin) {
   ).bind(challenge.id).all()).results;
 
   const proofRows = (await env.DB.prepare(
-    "SELECT id, user_id, day_date, note FROM proofs WHERE challenge_id = ?"
+    "SELECT id, user_id, day_date, note, created_at FROM proofs WHERE challenge_id = ?"
   ).bind(challenge.id).all()).results;
 
   const proofsByUser = new Map(memberRows.map((m) => [m.id, []]));
@@ -159,6 +163,14 @@ async function challengeState(env, challenge, user, origin) {
     totalReps: totalReps(challenge.duration_days, challenge.start_reps, challenge.daily_increase),
     msToMidnight: phase === "active" ? msUntilMidnight(new Date(), challenge.timezone) : 0,
     streak: teamStreak(evaluated.completeDates, today > end ? end : today, start),
+    bestStreak: bestStreak(evaluated.completeDates),
+    completeDatesCount: evaluated.completeDates.length,
+    week: weekOf(today).map((date) => ({
+      date,
+      complete: evaluated.completeDates.includes(date),
+      isToday: date === today,
+      isFuture: date > today,
+    })),
     winner: evaluated.winnerId,
     restaurant: challenge.restaurant,
     inviteCode: challenge.invite_code,
@@ -177,16 +189,135 @@ async function challengeState(env, challenge, user, origin) {
         postedToday: e.postedToday,
         repsDone: e.repsDone,
         daysPosted: e.daysPosted,
-        todayProof: proof ? { id: proof.id, note: proof.note } : null,
+        streak: personalStreak(proofsByUser.get(m.id) || [], today > end ? end : today),
+        todayProof: proof ? { id: proof.id, note: proof.note, createdAt: proof.created_at } : null,
       };
     }),
   };
 }
 
 // ---------- auth routes ----------
+// Rate limiting for password auth: at most 10 failed attempts for one
+// email and IP pair in 15 minutes. Every attempt is recorded with its
+// outcome, but only failures count towards the limit, so signing in
+// fine a few times never locks a real user out.
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_MAX_FAILURES = 10;
+
+function clientIp(request) {
+  return request.headers.get("cf-connecting-ip")
+    || (request.headers.get("x-forwarded-for") || "").split(",")[0].trim()
+    || "unknown";
+}
+
+async function authRateLimited(env, email, ip) {
+  const since = new Date(Date.now() - AUTH_WINDOW_MS).toISOString();
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM auth_attempts WHERE email = ? AND ip = ? AND success = 0 AND created_at >= ?"
+  ).bind(email, ip, since).first();
+  return row && row.n >= AUTH_MAX_FAILURES;
+}
+
+async function recordAuthAttempt(env, email, ip, success) {
+  const now = new Date();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO auth_attempts (id, email, ip, created_at, success) VALUES (?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), email, ip, now.toISOString(), success ? 1 : 0),
+    // Old attempts are no use to anyone. Keep the table small.
+    env.DB.prepare("DELETE FROM auth_attempts WHERE created_at < ?")
+      .bind(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()),
+  ]);
+}
+
+function publicUser(row) {
+  return row ? { id: row.id, email: row.email, name: row.name, picture: row.picture } : null;
+}
+
+async function userByEmail(env, email) {
+  return env.DB.prepare("SELECT * FROM users WHERE lower(email) = ?").bind(email).first();
+}
+
+async function startSession(env, request, userRow, status = 200) {
+  const sessionCookies = await createSession(env, request, userRow.id);
+  return json({ ok: true, user: publicUser(userRow) }, status, { "set-cookie": sessionCookies });
+}
+
+async function register(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name || "").trim();
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || "");
+  if (!name) return fail("Enter your name.");
+  if (name.length > 80) return fail("Use a name with 80 characters or fewer.");
+  if (!isValidEmail(email)) return fail("Enter a valid email address.");
+  const passwordError = validatePassword(password);
+  if (passwordError) return fail(passwordError);
+
+  const ip = clientIp(request);
+  if (await authRateLimited(env, email, ip)) {
+    return fail("Too many tries. Wait 15 minutes and try again.", 429);
+  }
+
+  const existing = await userByEmail(env, email);
+  if (existing) {
+    await recordAuthAttempt(env, email, ip, false);
+    if (existing.google_sub && !existing.password_hash) {
+      return fail("That email already uses Google sign-in. Sign in with Google.", 409);
+    }
+    return fail("An account with that email already exists. Sign in instead.", 409);
+  }
+
+  const hashed = await hashPassword(password);
+  const id = crypto.randomUUID();
+  try {
+    await env.DB.prepare(
+      `INSERT INTO users (id, google_sub, email, name, picture, password_hash, password_salt,
+       password_iterations, created_at) VALUES (?, NULL, ?, ?, NULL, ?, ?, ?, ?)`
+    ).bind(id, email, name, hashed.hash, hashed.salt, hashed.iterations, new Date().toISOString()).run();
+  } catch {
+    // The unique email index caught a race with another sign-up.
+    await recordAuthAttempt(env, email, ip, false);
+    return fail("An account with that email already exists. Sign in instead.", 409);
+  }
+  await recordAuthAttempt(env, email, ip, true);
+  return startSession(env, request, { id, email, name, picture: null }, 201);
+}
+
+async function passwordLogin(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || "");
+  const ip = clientIp(request);
+  if (email && await authRateLimited(env, email, ip)) {
+    return fail("Too many tries. Wait 15 minutes and try again.", 429);
+  }
+
+  // One plain message for every failure, so nobody can probe which
+  // emails have accounts or which ones only use Google.
+  const user = email ? await userByEmail(env, email) : null;
+  const ok = Boolean(user && user.password_hash) && await verifyPassword(password, {
+    hash: user.password_hash, salt: user.password_salt, iterations: user.password_iterations,
+  });
+  if (!ok) {
+    if (email) await recordAuthAttempt(env, email, ip, false);
+    return fail("Email or password is wrong.", 401);
+  }
+  await recordAuthAttempt(env, email, ip, true);
+  if (user.email !== email) {
+    // Normalise an older mixed-case email. If another row somehow holds
+    // the lowercase form, keep the stored value and sign in anyway.
+    await env.DB.prepare("UPDATE users SET email = ? WHERE id = ?").bind(email, user.id).run().catch(() => {});
+    user.email = email;
+  }
+  return startSession(env, request, user);
+}
+
 // The browser signs in with Google Identity Services and posts the ID
 // token here. We verify it on the server (see google-auth.js), then start
 // the normal session. Only the public client ID is needed, no secret.
+// A Google sign-in with the same email as a password account links to
+// that account. A display name the user edited is never overwritten.
 async function googleLogin(env, request) {
   if (!env.GOOGLE_CLIENT_ID) {
     return fail("Google sign-in is not set up on this server yet.", 501);
@@ -198,20 +329,45 @@ async function googleLogin(env, request) {
   } catch (err) {
     return fail(err.message || "Google sign-in failed. Try again.", 401);
   }
+  const email = claims.email ? normalizeEmail(claims.email) : null;
+  const fillName = claims.name && claims.name.trim() ? claims.name.trim() : null;
 
-  let user = await env.DB.prepare("SELECT id FROM users WHERE google_sub = ?").bind(claims.sub).first();
+  let user = await env.DB.prepare("SELECT * FROM users WHERE google_sub = ?").bind(claims.sub).first();
+  if (!user && email) {
+    const byEmail = await userByEmail(env, email);
+    if (byEmail && byEmail.google_sub && byEmail.google_sub !== claims.sub) {
+      return fail("That email is linked to a different Google account.", 409);
+    }
+    user = byEmail;
+  }
+
   if (!user) {
     const id = crypto.randomUUID();
     await env.DB.prepare(
       "INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(id, claims.sub, claims.email || null, claims.name || "No name", claims.picture || null, new Date().toISOString()).run();
-    user = { id };
+    ).bind(id, claims.sub, email, fillName || "No name", claims.picture || null, new Date().toISOString()).run();
+    user = { id, email, name: fillName || "No name", picture: claims.picture || null };
   } else {
-    await env.DB.prepare("UPDATE users SET email = ?, name = ?, picture = ? WHERE id = ?")
-      .bind(claims.email || null, claims.name || "No name", claims.picture || null, user.id).run();
+    // Attach the Google identity if this was a password account, fill
+    // only what is missing, and lowercase the stored email.
+    const name = (!user.name || user.name === "No name") && fillName ? fillName : user.name;
+    const picture = user.picture || claims.picture || null;
+    const storedEmail = user.email ? normalizeEmail(user.email) : email;
+    try {
+      await env.DB.prepare(
+        "UPDATE users SET google_sub = ?, email = ?, name = ?, picture = ? WHERE id = ?"
+      ).bind(claims.sub, storedEmail, name, picture, user.id).run();
+      user = { ...user, email: storedEmail, name, picture };
+    } catch {
+      // Lowercasing clashed with another row. Link and fill the rest,
+      // leave the email exactly as stored.
+      await env.DB.prepare(
+        "UPDATE users SET google_sub = ?, name = ?, picture = ? WHERE id = ?"
+      ).bind(claims.sub, name, picture, user.id).run();
+      user = { ...user, name, picture };
+    }
   }
-  const sessionCookies = await createSession(env, request, user.id);
-  return json({ ok: true }, 200, { "set-cookie": sessionCookies });
+  return startSession(env, request, user);
 }
 
 async function demoLogin(env, request) {
@@ -273,6 +429,172 @@ async function api(env, request, url) {
   const user = await currentUser(env, request);
   if (!user) return fail("Sign in first.", 401);
   if (method !== "GET" && !csrfOk(request)) return fail("Your session needs a refresh. Reload the page.", 403);
+
+  if (path === "/api/feed" && method === "GET") {
+    const rows = (await env.DB.prepare(
+      `SELECT p.id, p.challenge_id, c.name AS challenge_name, p.user_id,
+              u.name, u.picture, p.day_date, p.reps, p.note, p.created_at,
+              (SELECT COUNT(*) FROM reactions r WHERE r.proof_id = p.id) AS kudos_count,
+              EXISTS(SELECT 1 FROM reactions r WHERE r.proof_id = p.id AND r.user_id = ?) AS kudos_by_me
+       FROM proofs p
+       JOIN challenges c ON c.id = p.challenge_id
+       JOIN members m ON m.challenge_id = p.challenge_id AND m.user_id = ?
+       JOIN users u ON u.id = p.user_id
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT 30`
+    ).bind(user.id, user.id).all()).results;
+    return json({
+      proofs: rows.map((p) => ({
+        id: p.id,
+        challengeId: p.challenge_id,
+        challengeName: p.challenge_name,
+        userId: p.user_id,
+        name: p.name,
+        picture: p.picture,
+        isMe: p.user_id === user.id,
+        dayDate: p.day_date,
+        reps: p.reps,
+        note: p.note,
+        createdAt: p.created_at,
+        kudosCount: p.kudos_count,
+        kudosByMe: Boolean(p.kudos_by_me),
+      })),
+    });
+  }
+
+  const kudosMatch = path.match(/^\/api\/proofs\/([A-Za-z0-9-]+)\/kudos$/);
+  if (kudosMatch && method === "POST") {
+    const proof = await env.DB.prepare("SELECT id, challenge_id, user_id FROM proofs WHERE id = ?")
+      .bind(kudosMatch[1]).first();
+    if (!proof || !(await isMember(env, proof.challenge_id, user.id))) {
+      return fail("Proof not found.", 404);
+    }
+    if (proof.user_id === user.id) return fail("You cannot give kudos to your own proof.");
+    const existing = await env.DB.prepare(
+      "SELECT 1 AS ok FROM reactions WHERE proof_id = ? AND user_id = ?"
+    ).bind(proof.id, user.id).first();
+    if (existing) {
+      await env.DB.prepare("DELETE FROM reactions WHERE proof_id = ? AND user_id = ?")
+        .bind(proof.id, user.id).run();
+    } else {
+      await env.DB.prepare(
+        "INSERT INTO reactions (proof_id, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
+      ).bind(proof.id, user.id, new Date().toISOString()).run();
+    }
+    const row = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM reactions WHERE proof_id = ?) AS kudos_count,
+              EXISTS(SELECT 1 FROM reactions WHERE proof_id = ? AND user_id = ?) AS kudos_by_me`
+    ).bind(proof.id, proof.id, user.id).first();
+    return json({ kudosCount: row.kudos_count, kudosByMe: Boolean(row.kudos_by_me) });
+  }
+
+  if (path === "/api/friends" && method === "GET") {
+    const challengeRows = (await env.DB.prepare(
+      `SELECT c.id, c.name, c.invite_code, c.timezone,
+              (SELECT COUNT(*) FROM members m WHERE m.challenge_id = c.id) AS member_count
+       FROM challenges c JOIN members m ON m.challenge_id = c.id
+       WHERE m.user_id = ? ORDER BY c.created_at DESC`
+    ).bind(user.id).all()).results;
+    const challenges = challengeRows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      inviteCode: c.invite_code,
+      inviteUrl: `${url.origin}/join/${c.invite_code}`,
+      memberCount: c.member_count,
+    }));
+    if (!challengeRows.length) return json({ friends: [], challenges });
+
+    const ids = challengeRows.map((c) => c.id);
+    const marks = ids.map(() => "?").join(", ");
+    const todayByChallenge = new Map(
+      challengeRows.map((c) => [c.id, dateInTimezone(new Date(), c.timezone)])
+    );
+    const memberRows = (await env.DB.prepare(
+      `SELECT m.challenge_id, u.id, u.name, u.picture FROM members m
+       JOIN users u ON u.id = m.user_id
+       WHERE m.challenge_id IN (${marks}) AND u.id != ?`
+    ).bind(...ids, user.id).all()).results;
+    const proofRows = (await env.DB.prepare(
+      `SELECT user_id, challenge_id, day_date, reps FROM proofs
+       WHERE challenge_id IN (${marks}) AND user_id != ?`
+    ).bind(...ids, user.id).all()).results;
+
+    const byUser = new Map();
+    for (const m of memberRows) {
+      if (!byUser.has(m.id)) {
+        byUser.set(m.id, {
+          userId: m.id, name: m.name, picture: m.picture,
+          challenges: [], postedToday: false, dates: new Set(),
+          totalReps: 0, streak: 0, datesByChallenge: new Map(),
+        });
+      }
+      const challenge = challenges.find((c) => c.id === m.challenge_id);
+      byUser.get(m.id).challenges.push({ id: challenge.id, name: challenge.name });
+    }
+    for (const p of proofRows) {
+      const friend = byUser.get(p.user_id);
+      if (!friend) continue;
+      friend.dates.add(p.day_date);
+      friend.totalReps += p.reps;
+      if (p.day_date === todayByChallenge.get(p.challenge_id)) friend.postedToday = true;
+      if (!friend.datesByChallenge.has(p.challenge_id)) friend.datesByChallenge.set(p.challenge_id, []);
+      friend.datesByChallenge.get(p.challenge_id).push(p.day_date);
+    }
+    const friends = [...byUser.values()].map((f) => {
+      for (const [challengeId, dates] of f.datesByChallenge) {
+        f.streak = Math.max(f.streak, personalStreak(dates, todayByChallenge.get(challengeId)));
+      }
+      return {
+        userId: f.userId,
+        name: f.name,
+        picture: f.picture,
+        challenges: f.challenges,
+        postedToday: f.postedToday,
+        daysPosted: f.dates.size,
+        totalReps: f.totalReps,
+        streak: f.streak,
+      };
+    }).sort((a, b) => Number(b.postedToday) - Number(a.postedToday) || a.name.localeCompare(b.name));
+    return json({ friends, challenges });
+  }
+
+  if (path === "/api/profile" && method === "GET") {
+    const challengeRows = (await env.DB.prepare(
+      `SELECT c.* FROM challenges c JOIN members m ON m.challenge_id = c.id
+       WHERE m.user_id = ? ORDER BY c.created_at DESC`
+    ).bind(user.id).all()).results;
+    const proofRows = (await env.DB.prepare(
+      `SELECT p.day_date, p.reps FROM proofs p
+       JOIN members m ON m.challenge_id = p.challenge_id AND m.user_id = ?
+       WHERE p.user_id = ?`
+    ).bind(user.id, user.id).all()).results;
+    // Streaks are the team streak of each challenge, best one wins,
+    // the same numbers the challenge screen shows.
+    let currentStreak = 0;
+    let best = 0;
+    for (const row of challengeRows) {
+      const state = await challengeState(env, row, user, url.origin);
+      currentStreak = Math.max(currentStreak, state.streak);
+      best = Math.max(best, state.bestStreak);
+    }
+    return json({
+      user,
+      totalReps: proofRows.reduce((sum, p) => sum + p.reps, 0),
+      daysPosted: new Set(proofRows.map((p) => p.day_date)).size,
+      currentStreak,
+      bestStreak: best,
+      challengeCount: challengeRows.length,
+    });
+  }
+
+  if (path === "/api/profile" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const name = String(body.name || "").trim();
+    if (!name) return fail("Enter your name.");
+    if (name.length > 80) return fail("Use a name with 80 characters or fewer.");
+    await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, user.id).run();
+    return json({ user: { ...user, name } });
+  }
 
   if (path === "/api/challenges" && method === "GET") {
     const rows = (await env.DB.prepare(
@@ -357,12 +679,15 @@ async function api(env, request, url) {
       const end = endDate(challenge.start_date, challenge.duration_days);
       const last = today > end ? end : today;
       const memberRows = (await env.DB.prepare(
-        `SELECT u.id, u.name, m.joined_at FROM members m JOIN users u ON u.id = m.user_id
+        `SELECT u.id, u.name, u.picture, m.joined_at FROM members m JOIN users u ON u.id = m.user_id
          WHERE m.challenge_id = ? ORDER BY m.joined_at`
       ).bind(challenge.id).all()).results;
       const proofRows = (await env.DB.prepare(
-        "SELECT id, user_id, day_date, note FROM proofs WHERE challenge_id = ?"
-      ).bind(challenge.id).all()).results;
+        `SELECT p.id, p.user_id, p.day_date, p.note, p.reps, p.created_at,
+                (SELECT COUNT(*) FROM reactions r WHERE r.proof_id = p.id) AS kudos_count,
+                EXISTS(SELECT 1 FROM reactions r WHERE r.proof_id = p.id AND r.user_id = ?) AS kudos_by_me
+         FROM proofs p WHERE p.challenge_id = ?`
+      ).bind(user.id, challenge.id).all()).results;
       const proofMap = new Map(proofRows.map((p) => [`${p.user_id}|${p.day_date}`, p]));
       const days = [];
       for (let d = last; d >= challenge.start_date; d = addDays(d, -1)) {
@@ -375,11 +700,48 @@ async function api(env, request, url) {
             .filter((m) => dateInTimezone(new Date(m.joined_at), challenge.timezone) <= d)
             .map((m) => {
               const proof = proofMap.get(`${m.id}|${d}`);
-              return { userId: m.id, name: m.name, proof: proof ? { id: proof.id, note: proof.note } : null };
+              return {
+                userId: m.id,
+                name: m.name,
+                picture: m.picture,
+                isMe: m.id === user.id,
+                proof: proof ? {
+                  id: proof.id,
+                  note: proof.note,
+                  reps: proof.reps,
+                  createdAt: proof.created_at,
+                  kudosCount: proof.kudos_count,
+                  kudosByMe: Boolean(proof.kudos_by_me),
+                } : null,
+              };
             }),
         });
       }
-      return json({ days });
+      const evaluated = evaluateMembers(
+        memberRows.map((m) => ({
+          userId: m.id,
+          joinedDate: dateInTimezone(new Date(m.joined_at), challenge.timezone),
+          proofDates: proofRows.filter((p) => p.user_id === m.id).map((p) => p.day_date),
+        })),
+        {
+          startDate: challenge.start_date,
+          durationDays: challenge.duration_days,
+          startReps: challenge.start_reps,
+          dailyIncrease: challenge.daily_increase,
+        },
+        today
+      );
+      return json({
+        days,
+        streak: teamStreak(evaluated.completeDates, last, challenge.start_date),
+        bestStreak: bestStreak(evaluated.completeDates),
+        completeDatesCount: evaluated.completeDates.length,
+        // Reps actually posted in this challenge, everyone together.
+        // totalRepsOwed is the full year target, same as challenge state.
+        totalReps: proofRows.reduce((sum, p) => sum + p.reps, 0),
+        myTotalReps: proofRows.filter((p) => p.user_id === user.id).reduce((sum, p) => sum + p.reps, 0),
+        totalRepsOwed: totalReps(challenge.duration_days, challenge.start_reps, challenge.daily_increase),
+      });
     }
 
     if (sub === "/proof" && method === "POST") {
@@ -515,6 +877,14 @@ export default {
       if (path === "/auth/google" && request.method === "POST") {
         if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
         return googleLogin(env, request);
+      }
+      if (path === "/auth/register" && request.method === "POST") {
+        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
+        return register(env, request);
+      }
+      if (path === "/auth/login" && request.method === "POST") {
+        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
+        return passwordLogin(env, request);
       }
       if (path === "/auth/demo" && request.method === "POST") {
         if (!csrfOk(request)) return fail("Reload the page and try again.", 403);

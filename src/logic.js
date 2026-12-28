@@ -91,6 +91,41 @@ export function teamStreak(completeDates, todayStr, startDate) {
   return streak;
 }
 
+// Longest run of consecutive dates in a list of YYYY-MM-DD strings.
+// Duplicates and order do not matter.
+export function bestStreak(dates) {
+  const sorted = [...new Set(dates)].sort();
+  let best = 0;
+  let run = 0;
+  let previous = null;
+  for (const date of sorted) {
+    run = previous !== null && addDays(previous, 1) === date ? run + 1 : 1;
+    if (run > best) best = run;
+    previous = date;
+  }
+  return best;
+}
+
+// One person's current streak: consecutive proof days counting back from
+// today, or from yesterday while today is still in play.
+export function personalStreak(proofDates, todayStr) {
+  const set = proofDates instanceof Set ? proofDates : new Set(proofDates);
+  let cursor = set.has(todayStr) ? todayStr : addDays(todayStr, -1);
+  let streak = 0;
+  while (set.has(cursor)) {
+    streak++;
+    cursor = addDays(cursor, -1);
+  }
+  return streak;
+}
+
+// The Monday to Sunday week containing dateStr, as seven YYYY-MM-DD strings.
+export function weekOf(dateStr) {
+  const weekday = new Date(parseDate(dateStr)).getUTCDay(); // 0 is Sunday
+  const monday = addDays(dateStr, -((weekday + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+}
+
 // Work out each member's standing.
 // members: [{ userId, joinedDate, proofDates: [YYYY-MM-DD, ...] }]
 // A member is out if they missed a full day: a date from when they were in

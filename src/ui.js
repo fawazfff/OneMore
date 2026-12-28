@@ -1,6 +1,7 @@
 // The whole frontend: one HTML document, vanilla JS, no build step.
-// The Worker serves this for every non-API page route and the JS below
-// renders the right screen from the URL.
+// The Worker serves this for every non-API page route. Views switch
+// client-side on hash routes: #/home #/friends #/record #/history
+// #/profile #/challenge/:id. /join/CODE shows the invite preview.
 
 export const MANIFEST = JSON.stringify({
   name: "One More",
@@ -8,8 +9,8 @@ export const MANIFEST = JSON.stringify({
   description: "One challenge with your best friend. Video proof every night. No video, no day.",
   start_url: "/",
   display: "standalone",
-  background_color: "#101013",
-  theme_color: "#101013",
+  background_color: "#171210",
+  theme_color: "#171210",
   icons: [
     { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
     { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
@@ -18,14 +19,21 @@ export const MANIFEST = JSON.stringify({
 });
 
 export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="96" fill="#101013"/>
-<text x="256" y="330" font-family="Arial, Helvetica, sans-serif" font-size="230" font-weight="700" fill="#ff6b35" text-anchor="middle">+1</text>
+<rect width="512" height="512" rx="112" fill="#171210"/>
+<path d="M256 72c14 62 96 104 96 190a96 96 0 1 1-192 0c0-34 14-58 32-80 6 24 18 38 34 46-8-58 4-112 30-156z" fill="#ff6b2c"/>
+<path d="M256 268c16 22 40 36 40 66a40 40 0 1 1-80 0c0-30 24-44 40-66z" fill="#ffb25e"/>
 </svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v2";
+const CACHE = "one-more-v3";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
-self.addEventListener("activate", (e) => { e.waitUntil(clients.claim()); });
+self.addEventListener("activate", (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => clients.claim())
+  );
+});
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
@@ -46,147 +54,370 @@ export const HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>One More</title>
 <meta name="description" content="One challenge with your best friend. Video proof every night. No video, no day.">
-<meta name="theme-color" content="#101013">
+<meta name="theme-color" content="#171210">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <style>
-  :root {
-    --bg: #101013;
-    --surface: #17171c;
-    --line: #26262e;
-    --text: #f4f1ea;
-    --muted: #a7a29a;
-    --accent: #ff6b35;
-    --accent-text: #1a0e06;
-    --good: #7bc47f;
-    --bad: #e0655a;
+  :root{
+    --bg:#171210; --bg-2:#1d1712; --surface:#241c16; --surface-2:#2e241b; --surface-3:#382c21;
+    --line:#3d3025; --line-soft:#2f251c;
+    --text:#f8f1e7; --muted:#bda995; --faint:#8f7d68;
+    --accent:#ff6b2c; --accent-2:#ff8a4c; --accent-ink:#2a1204; --accent-soft:rgba(255,107,44,.14);
+    --good:#5cc46f; --good-soft:rgba(92,196,111,.15); --bad:#f0705f; --bad-soft:rgba(240,112,95,.13);
+    --shadow:0 10px 30px rgba(0,0,0,.38),0 2px 8px rgba(0,0,0,.3);
+    --shadow-sm:0 4px 14px rgba(0,0,0,.3);
+    --r:20px; --r-sm:14px;
+    --nav-h:68px;
   }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    font-size: 16px;
-    line-height: 1.45;
-    -webkit-font-smoothing: antialiased;
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.45;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;padding:0}
+  a{color:var(--accent-2);text-decoration:none}
+  a:hover{text-decoration:underline}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  h1{font-size:28px;line-height:1.15;margin:0;font-weight:800;letter-spacing:-.01em}
+  h2{font-size:19px;margin:0;font-weight:750}
+  h3{font-size:16px;margin:0;font-weight:700}
+  p{margin:0}
+  .muted{color:var(--muted)} .faint{color:var(--faint)} .small{font-size:13.5px} .tiny{font-size:12.5px}
+  .row{display:flex;align-items:center;gap:12px} .grow{flex:1;min-width:0}
+  .stack{display:flex;flex-direction:column;gap:16px}
+  svg.ic{width:22px;height:22px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  svg.ic.sm{width:18px;height:18px} svg.ic.lg{width:28px;height:28px}
+
+  /* ---------- shell ---------- */
+  .shell{min-height:100dvh}
+  .topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;padding:12px 18px;padding-top:calc(12px + env(safe-area-inset-top));background:rgba(23,18,16,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line-soft)}
+  .logo{display:flex;align-items:center;gap:9px;font-weight:850;font-size:19px;color:var(--text)}
+  .logo:hover{text-decoration:none}
+  .logo-mark{width:34px;height:34px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--accent)}
+  .logo-mark svg{width:20px;height:20px;fill:var(--accent);stroke:none}
+  .streak-pill{margin-left:auto;display:flex;align-items:center;gap:6px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.35);color:var(--accent-2);font-weight:800;padding:6px 12px;border-radius:999px;font-size:15px}
+  .streak-pill svg{width:17px;height:17px;fill:var(--accent);stroke:none}
+  .content{max-width:720px;margin:0 auto;padding:20px 18px calc(var(--nav-h) + 44px + env(safe-area-inset-bottom))}
+  .sidebar{display:none}
+  .bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;background:var(--bg-2);border-top:1px solid var(--line);box-shadow:0 -8px 24px rgba(0,0,0,.35);padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+  .bottomnav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--faint);font-size:11.5px;font-weight:650;padding:6px 0 4px;border-radius:12px;min-height:52px;justify-content:center}
+  .bottomnav a:hover{text-decoration:none}
+  .bottomnav a.active{color:var(--accent-2)}
+  .bottomnav a.active .nav-ic{background:var(--accent-soft)}
+  .nav-ic{display:flex;align-items:center;justify-content:center;width:46px;height:28px;border-radius:999px}
+  .bottomnav a.record{color:var(--muted)}
+  .record-btn{width:56px;height:56px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;margin-top:-26px;box-shadow:0 8px 22px rgba(255,107,44,.45);border:4px solid var(--bg)}
+  .record-btn svg{width:26px;height:26px;stroke-width:2.2}
+  .bottomnav a.record.active{color:var(--accent-2)}
+  .bottomnav a.record.active .record-btn{background:var(--accent-2)}
+  @media(min-width:1024px){
+    .topbar{display:none}
+    .bottomnav{display:none}
+    .shell{display:flex}
+    .sidebar{display:flex;flex-direction:column;gap:6px;width:248px;flex:none;position:sticky;top:0;height:100dvh;padding:26px 18px;border-right:1px solid var(--line-soft);background:var(--bg-2)}
+    .sidebar .logo{margin:0 6px 26px;font-size:21px}
+    .sidebar a.navlink{display:flex;align-items:center;gap:13px;padding:12px 14px;border-radius:14px;color:var(--muted);font-weight:650;font-size:16px}
+    .sidebar a.navlink:hover{text-decoration:none;background:var(--surface);color:var(--text)}
+    .sidebar a.navlink.active{background:var(--accent-soft);color:var(--accent-2)}
+    .sidebar .side-foot{margin-top:auto}
+    .sidebar a.navlink.record-link{background:var(--accent);color:var(--accent-ink);justify-content:center;margin-top:14px;padding:14px;border-radius:14px;font-weight:800}
+    .sidebar a.navlink.record-link:hover,.sidebar a.navlink.record-link.active{background:var(--accent-2);color:var(--accent-ink)}
+    .content{flex:1;padding:34px 36px 70px}
+    .home-grid{display:grid;grid-template-columns:minmax(0,720px);gap:28px;justify-content:center}
   }
-  main { max-width: 560px; margin: 0 auto; padding: 20px 20px 120px; }
-  h1 { font-size: 28px; margin: 0 0 8px; font-weight: 700; }
-  h2 { font-size: 20px; margin: 32px 0 12px; font-weight: 700; }
-  p { margin: 0 0 12px; }
-  .muted { color: var(--muted); }
-  .small { font-size: 14px; }
-  a { color: var(--accent); }
-  button, .button {
-    display: inline-block;
-    font: inherit;
-    font-weight: 600;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--text);
-    border-radius: 10px;
-    padding: 12px 18px;
-    cursor: pointer;
-    text-decoration: none;
-    text-align: center;
+  @media(min-width:1360px){
+    .home-grid{grid-template-columns:minmax(0,720px) 300px}
+    .rail{display:flex !important}
+    .home-main>.streak-card{display:none}
   }
-  button.primary, .button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-text);
+  .rail{display:none;flex-direction:column;gap:16px;position:sticky;top:34px;align-self:start}
+
+  /* ---------- cards and controls ---------- */
+  .card{background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r);box-shadow:var(--shadow-sm);padding:20px}
+  .card.flat{box-shadow:none}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:750;border-radius:14px;padding:13px 20px;background:var(--surface-2);border:1px solid var(--line);color:var(--text);font-size:15.5px;min-height:50px}
+  .btn:hover{background:var(--surface-3);text-decoration:none}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .btn.primary:hover{background:var(--accent-2)}
+  .btn.secondary{background:transparent;border-color:var(--line);color:var(--muted)}
+  .btn.secondary:hover{background:var(--surface-2);color:var(--text)}
+  .btn.good{background:var(--good);border-color:var(--good);color:#0d2412}
+  .btn.block{display:flex;width:100%}
+  .btn.big{padding:16px 22px;font-size:17px;border-radius:16px}
+  .btn.small-btn{min-height:40px;padding:8px 14px;font-size:14px;border-radius:11px}
+  .btn:disabled{opacity:.45;cursor:default}
+  .btn.danger{color:var(--bad)}
+  .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);flex:none}
+  .icon-btn:hover{color:var(--text)}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:13px;font-weight:700;background:var(--surface-2);border:1px solid var(--line);color:var(--muted)}
+  .chip.done{background:var(--good-soft);border-color:rgba(92,196,111,.4);color:var(--good)}
+  .chip.warn{background:var(--accent-soft);border-color:rgba(255,107,44,.4);color:var(--accent-2)}
+  label.field{display:block;font-weight:700;font-size:14.5px;margin:0 0 7px}
+  .input,select.input,textarea.input{width:100%;font:inherit;color:var(--text);background:var(--bg-2);border:1px solid var(--line);border-radius:13px;padding:13px 14px;font-size:16px}
+  .input::placeholder{color:var(--faint)}
+  .input:focus{outline:2px solid var(--accent);outline-offset:0;border-color:var(--accent)}
+  .input.invalid{border-color:var(--bad)}
+  .field-err{color:var(--bad);font-size:13.5px;margin-top:6px;font-weight:600}
+  .form-err{background:var(--bad-soft);border:1px solid rgba(240,112,95,.45);color:#ffb4a6;border-radius:13px;padding:12px 14px;font-size:14.5px;font-weight:600}
+  .avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;background:var(--surface-3)}
+  .avatar.lg{width:84px;height:84px;font-size:32px}
+  .avatar.sm{width:34px;height:34px;font-size:14px}
+  .avatar-fallback{display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;border:1px solid var(--line)}
+  .section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 2px -4px}
+  .empty{text-align:center;padding:34px 22px}
+  .empty .empty-ic{width:64px;height:64px;border-radius:20px;background:var(--surface-2);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;margin:0 auto 16px;color:var(--accent)}
+  .empty .empty-ic svg{width:30px;height:30px}
+  .error-box{text-align:center;padding:40px 22px}
+  .divider{display:flex;align-items:center;gap:14px;color:var(--faint);font-size:13.5px;font-weight:650;margin:20px 0}
+  .divider:before,.divider:after{content:"";flex:1;border-top:1px solid var(--line)}
+  .seg{display:flex;background:var(--bg-2);border:1px solid var(--line);border-radius:14px;padding:4px;gap:4px}
+  .seg button{flex:1;padding:10px;border-radius:10px;font-weight:750;color:var(--muted);font-size:15px}
+  .seg button[aria-pressed="true"]{background:var(--surface-3);color:var(--text);box-shadow:var(--shadow-sm)}
+  .pw-wrap{position:relative}
+  .pw-wrap .input{padding-right:52px}
+  .pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:10px}
+  /* ---------- signed out ---------- */
+  .landing{max-width:1060px;margin:0 auto;padding:18px 18px 60px}
+  .landing-top{display:flex;align-items:center;justify-content:space-between;padding:8px 0 26px}
+  .landing-grid{display:grid;gap:26px}
+  @media(min-width:900px){.landing-grid{grid-template-columns:1.15fr .85fr;align-items:start;gap:44px}.landing{padding-top:30px}}
+  @media(max-width:899px){
+    .landing-grid{display:flex;flex-direction:column;gap:22px}
+    .hero{display:contents}
+    .hero-flame{order:1;margin-bottom:0}
+    .hero h1{order:2}
+    .hero .lede{order:3;margin-top:0}
+    .numbers{order:4;margin:0}
+    .auth-card{order:5}
+    .how{order:6}
   }
-  button:disabled { opacity: 0.5; cursor: default; }
-  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .hero-flame{width:92px;height:92px;border-radius:28px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;margin-bottom:24px}
+  .hero-flame svg{width:54px;height:54px;fill:var(--accent)}
+  .hero h1{font-size:clamp(36px,7vw,56px);line-height:1.06;font-weight:850}
+  .hero .lede{font-size:18px;color:var(--muted);margin-top:16px;max-width:520px}
+  .numbers{display:flex;gap:12px;margin:28px 0;flex-wrap:wrap}
+  .number-tile{flex:1;min-width:130px;background:var(--surface);border:1px solid var(--line-soft);border-radius:18px;padding:16px;box-shadow:var(--shadow-sm)}
+  .number-tile .n{font-size:30px;font-weight:850;line-height:1.1}
+  .number-tile .n span{color:var(--accent-2)}
+  .number-tile .t{color:var(--muted);font-size:13.5px;margin-top:4px;font-weight:600}
+  .how{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
+  .how li{display:flex;gap:14px;align-items:flex-start;font-size:16.5px}
+  .how .how-ic{width:40px;height:40px;flex:none;border-radius:13px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.3);color:var(--accent-2);display:flex;align-items:center;justify-content:center}
+  .how .how-ic svg{width:20px;height:20px}
+  .auth-card{padding:26px 24px}
+  .auth-card h2{font-size:22px;margin-bottom:6px}
+  .google-slot{display:flex;justify-content:center;min-height:44px}
+  .google-slot iframe{color-scheme:light}
+  .invite-banner{background:var(--accent-soft);border:1px solid rgba(255,107,44,.45);border-radius:var(--r);padding:18px 20px;margin-bottom:18px}
+  .demo-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+
+  /* ---------- home ---------- */
+  .greeting{display:flex;align-items:center;gap:14px}
+  .greeting h1{font-size:26px}
+  .streak-card{background:linear-gradient(150deg,var(--surface-2),var(--surface) 60%);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:22px}
+  .streak-top{display:flex;align-items:center;gap:20px}
+  .streak-flame{position:relative;width:88px;height:88px;flex:none;display:flex;align-items:center;justify-content:center}
+  .streak-flame svg{width:84px;height:84px;fill:var(--accent)}
+  .streak-flame .count{position:absolute;bottom:8px;font-size:21px;font-weight:850;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.55)}
+  .week-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:16px;width:100%}
+  .week-day{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}
+  .week-day .d{font-size:11px;font-weight:750;color:var(--faint);text-transform:uppercase}
+  .week-day .c{width:min(34px,100%);height:auto;aspect-ratio:1;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--bg-2);border:1.5px solid var(--line);color:var(--faint)}
+  .week-day .c svg{width:16px;height:16px;stroke-width:3}
+  .week-day.done .c{background:var(--good);border-color:var(--good);color:#0d2412}
+  .week-day.today .c{border-color:var(--accent);color:var(--accent-2)}
+  .week-day.missed .c{color:var(--bad);border-color:rgba(240,112,95,.5)}
+  .hourglass-note{display:flex;gap:9px;align-items:flex-start;margin-top:14px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.35);border-radius:13px;padding:11px 13px;font-size:14px;font-weight:650;color:#ffc9a8}
+  .hourglass-note svg{width:18px;height:18px;flex:none;margin-top:1px}
+  .today-card{border-radius:24px;padding:24px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow)}
+  .today-top{display:flex;gap:18px;align-items:center}
+  .reps-huge{font-size:76px;line-height:.95;font-weight:850;letter-spacing:-.02em}
+  .reps-huge span{color:var(--accent-2)}
+  .ring-wrap{margin-left:auto;flex:none;position:relative;width:104px;height:104px}
+  .ring-wrap svg{transform:rotate(-90deg)}
+  .ring-label{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .ring-label .a{font-weight:850;font-size:17px;line-height:1.1}
+  .ring-label .b{font-size:11px;color:var(--muted);font-weight:700}
+  .countdown{display:flex;width:100%;align-items:center;gap:8px;font-weight:750;color:var(--muted);font-size:clamp(12.5px,3.6vw,14px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:14px}
+  .countdown svg{width:18px;height:18px;color:var(--accent-2);flex:none}
+  .countdown .time{color:var(--text);font-variant-numeric:tabular-nums}
+  .member-states{display:flex;flex-direction:column;gap:10px;margin:18px 0}
+  .member-state{display:flex;align-items:center;gap:12px;background:var(--bg-2);border:1px solid var(--line-soft);border-radius:16px;padding:11px 14px}
+  .member-name{font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .state-badge{margin-left:auto;flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;font-weight:750;font-size:13.5px;color:var(--muted)}
+  .state-badge.done{color:var(--good)} .state-badge.out{color:var(--bad)}
+  .state-badge .dot{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--surface-3);color:var(--muted)}
+  .state-badge.done .dot{background:var(--good);color:#0d2412}
+  .state-badge .dot svg{width:14px;height:14px;stroke-width:3}
+  .nudge-banner{display:flex;gap:12px;align-items:center;background:var(--accent-soft);border:1px solid rgba(255,107,44,.4);border-radius:16px;padding:14px 16px;font-weight:650}
+  .nudge-banner svg{color:var(--accent-2);flex:none}
+
+  /* ---------- feed ---------- */
+  .proof-card{overflow:hidden;padding:0}
+  .proof-head{display:flex;align-items:center;gap:12px;padding:16px 18px 12px}
+  .proof-head .who{font-weight:800;font-size:16px}
+  .proof-head .meta{color:var(--muted);font-size:13.5px;font-weight:600}
+  .reps-chip{margin-left:auto;background:var(--accent-soft);border:1px solid rgba(255,107,44,.35);color:var(--accent-2);font-weight:850;border-radius:999px;padding:6px 12px;font-size:14px;white-space:nowrap}
+  .video-wrap{position:relative;background:#000}
+  .video-wrap video{display:block;width:100%;max-height:520px;object-fit:contain;background:#000}
+  .play-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.18);width:100%}
+  .play-overlay .play-circle{width:68px;height:68px;border-radius:50%;background:rgba(23,18,16,.78);border:1.5px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;color:#fff}
+  .play-overlay .play-circle svg{width:28px;height:28px;fill:#fff;stroke:none;margin-left:3px}
+  .proof-foot{display:flex;align-items:center;gap:12px;padding:13px 18px 16px}
+  .proof-note{color:var(--muted);font-size:14.5px;flex:1;min-width:0}
+  .kudos-btn{display:inline-flex;align-items:center;gap:7px;font-weight:800;padding:9px 15px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);min-height:42px}
+  .kudos-btn svg{width:19px;height:19px}
+  .kudos-btn[aria-pressed="true"]{color:var(--accent-2);border-color:rgba(255,107,44,.55);background:var(--accent-soft)}
+  .kudos-btn[aria-pressed="true"] svg{fill:var(--accent)}
+  .challenge-row{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line-soft);border-radius:18px;padding:17px 18px;box-shadow:var(--shadow-sm);color:var(--text)}
+  .challenge-row:hover{background:var(--surface-2);text-decoration:none}
+  .challenge-row .name{font-weight:800;font-size:17px}
+  .challenge-row .sub{color:var(--muted);font-size:14px;font-weight:600;margin-top:2px}
+  .challenge-row .chev{color:var(--faint);flex:none}
+  .two-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+  /* ---------- friends / profile ---------- */
+  .friend-card{display:flex;align-items:center;gap:14px}
+  .friend-card>.btn{flex:none}
+  .friend-card .name{font-weight:800;font-size:17px}
+  .friend-card .sub{color:var(--muted);font-size:13.5px;font-weight:600;margin-top:2px}
+  .invite-code-big{font-size:26px;font-weight:850;letter-spacing:3px}
+  .copy-row{display:flex;gap:10px;margin-top:12px}
+  .copy-row .input{font-size:14px;padding:11px 12px}
+  .stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(min-width:640px){.stat-grid{grid-template-columns:repeat(4,1fr)}}
+  .stat-tile{min-width:0;background:var(--surface);border:1px solid var(--line-soft);border-radius:18px;padding:18px 16px;box-shadow:var(--shadow-sm)}
+  .stat-tile .v{font-size:30px;font-weight:850;line-height:1.1;display:flex;align-items:center;gap:7px}
+  .stat-tile .v svg{width:24px;height:24px;fill:var(--accent);stroke:none}
+  .stat-tile .t{color:var(--muted);font-size:13px;font-weight:700;margin-top:4px}
+  .profile-head{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:8px 0 2px}
+  .name-edit{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+
+  /* ---------- record ---------- */
+  .camera-area{border:2px dashed var(--line);border-radius:24px;background:var(--bg-2);padding:36px 22px;text-align:center}
+  .camera-area .cam-ic{width:84px;height:84px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;margin:0 auto 18px;box-shadow:0 10px 26px rgba(255,107,44,.4)}
+  .camera-area .cam-ic svg{width:38px;height:38px;stroke-width:2.1}
+  .preview-video{width:100%;max-height:480px;border-radius:18px;background:#000;display:block}
+  .progress-track{height:12px;border-radius:999px;background:var(--surface-3);overflow:hidden}
+  .progress-fill{height:100%;background:var(--accent);border-radius:999px;transition:width .2s ease;width:0}
+  .warn-box{display:flex;gap:10px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.4);border-radius:14px;padding:13px 15px;font-weight:650;font-size:14.5px;color:#ffc9a8}
+  .warn-box svg{flex:none;color:var(--accent-2);width:20px;height:20px}
+
+  /* ---------- history calendar ---------- */
+  .cal-head{display:flex;align-items:center;gap:10px}
+  .cal-head h2{flex:1;text-align:center}
+  .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:16px;width:100%}
+  .cal-dow{min-width:0;overflow:hidden;text-align:center;font-size:11.5px;font-weight:800;color:var(--faint);text-transform:uppercase;padding:4px 0}
+  .cal-cell{min-width:0;padding:2px 0;aspect-ratio:1;border-radius:13px;background:var(--bg-2);border:1px solid var(--line-soft);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-weight:750;font-size:14.5px;color:var(--muted);position:relative;min-height:48px}
+  .cal-cell svg{width:15px;height:15px;stroke-width:3}
+  .cal-cell.blank{background:none;border:none}
+  .cal-cell.done{background:var(--good-soft);border-color:rgba(92,196,111,.45);color:var(--text)}
+  .cal-cell.done svg{color:var(--good)}
+  .cal-cell.partial{background:var(--accent-soft);border-color:rgba(255,107,44,.45);color:var(--text)}
+  .cal-cell.partial svg{color:var(--accent-2)}
+  .cal-cell.missed{color:var(--faint)}
+  .cal-cell.missed svg{color:var(--bad)}
+  .cal-cell.future{opacity:.45}
+  .cal-cell.today{box-shadow:inset 0 0 0 2px var(--accent)}
+  button.cal-cell:hover{border-color:var(--accent)}
+  .cal-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px;color:var(--muted);font-size:13px;font-weight:650}
+  .cal-legend span{display:inline-flex;align-items:center;gap:6px}
+  .cal-legend svg{width:14px;height:14px;stroke-width:3}
+  @media(max-width:640px){
+    .cal-grid{gap:4px}
+    .cal-dow{font-size:10.5px}
+    .cal-cell{font-size:13px;border-radius:10px;min-height:42px}
+    .cal-cell svg{width:12px;height:12px}
+    .stat-tile{padding:14px 12px}
+    .stat-tile .v{font-size:24px}
   }
-  .quiet { background: none; border: none; color: var(--muted); padding: 8px 4px; font-weight: 500; }
-  label { display: block; font-weight: 600; margin: 18px 0 6px; }
-  input[type="text"], input[type="number"], input[type="date"], select, textarea {
-    width: 100%;
-    font: inherit;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 12px;
+
+  /* ---------- sheets, toasts, skeletons ---------- */
+  .sheet-backdrop{position:fixed;inset:0;background:rgba(8,5,3,.72);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+  .sheet{background:var(--bg-2);border:1px solid var(--line);border-bottom:none;border-radius:26px 26px 0 0;width:100%;max-width:620px;max-height:92dvh;overflow-y:auto;padding:14px 22px calc(24px + env(safe-area-inset-bottom));box-shadow:var(--shadow)}
+  .sheet-grab{width:44px;height:5px;border-radius:999px;background:var(--surface-3);margin:0 auto 16px}
+  .sheet-head{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+  .sheet-head h2{flex:1;font-size:21px}
+  @media(min-width:760px){.sheet-backdrop{align-items:center;padding:24px}.sheet{border-radius:26px;border-bottom:1px solid var(--line)}}
+  .form-grid{display:grid;gap:16px;margin-top:14px}
+  .form-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  #toasts{position:fixed;left:0;right:0;bottom:calc(var(--nav-h) + 18px + env(safe-area-inset-bottom));z-index:80;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 18px}
+  @media(min-width:1024px){#toasts{bottom:28px}}
+  .toast{background:var(--surface-3);border:1px solid var(--line);color:var(--text);font-weight:700;border-radius:14px;padding:13px 18px;box-shadow:var(--shadow);display:flex;gap:9px;align-items:center;max-width:520px}
+  .toast svg{color:var(--good);width:19px;height:19px;flex:none}
+  .toast.bad svg{color:var(--bad)}
+  .sk{border-radius:16px;background:linear-gradient(100deg,var(--surface) 40%,var(--surface-2) 50%,var(--surface) 60%);background-size:200% 100%;animation:shimmer 1.4s infinite}
+  @keyframes shimmer{from{background-position:120% 0}to{background-position:-80% 0}}
+  .sk-line{height:16px;border-radius:8px}
+  .sk-circle{border-radius:50%}
+  @media(prefers-reduced-motion:reduce){
+    .sk{animation:none}
+    .progress-fill{transition:none}
+    *{scroll-behavior:auto !important}
   }
-  .row { display: flex; align-items: center; gap: 12px; }
-  .grow { flex: 1; min-width: 0; }
-  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 16px; }
-  .wordmark { font-weight: 800; font-size: 20px; color: var(--text); text-decoration: none; }
-  .wordmark span { color: var(--accent); }
-  .avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--surface); flex: none; }
-  .avatar-fallback {
-    width: 44px; height: 44px; border-radius: 50%; flex: none;
-    background: var(--surface); border: 1px solid var(--line);
-    display: flex; align-items: center; justify-content: center; font-weight: 700;
-  }
-  .divider { border: none; border-top: 1px solid var(--line); margin: 0; }
-  .member { padding: 16px 0; }
-  .status-done { color: var(--good); font-weight: 600; }
-  .status-waiting { color: var(--muted); font-weight: 600; }
-  .status-out { color: var(--bad); font-weight: 600; }
-  video.proof { display: block; width: min(100%, 340px); max-height: 420px; background: #000; border-radius: 10px; margin-top: 12px; }
-  .big-number { font-size: 88px; line-height: 1; font-weight: 800; margin: 8px 0 4px; }
-  .flame { font-size: 20px; font-weight: 700; }
-  .notice {
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin: 16px 0;
-    background: var(--surface);
-  }
-  .notice.bad { border-color: var(--bad); }
-  .challenge-link {
-    display: block; padding: 18px 0; color: var(--text); text-decoration: none;
-  }
-  .challenge-link .name { font-size: 20px; font-weight: 700; }
-  .sticky-action {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    background: var(--bg);
-    border-top: 1px solid var(--line);
-    padding: 14px 20px calc(14px + env(safe-area-inset-bottom));
-  }
-  .sticky-action .inner { max-width: 560px; margin: 0 auto; display: flex; gap: 10px; }
-  .sticky-action .primary { flex: 1; padding: 16px; font-size: 17px; }
-  .sheet {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.7);
-    display: flex; align-items: flex-end; justify-content: center; z-index: 10;
-  }
-  .sheet-body {
-    background: var(--bg); width: 100%; max-width: 560px;
-    border-top: 1px solid var(--line);
-    border-radius: 16px 16px 0 0;
-    padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
-    max-height: 92vh; overflow-y: auto;
-  }
-  progress { width: 100%; height: 8px; accent-color: var(--accent); }
-  details.history-day { border-top: 1px solid var(--line); padding: 12px 0; }
-  details.history-day summary { cursor: pointer; font-weight: 600; }
-  .history-member { padding: 10px 0 2px; }
-  .error-text { color: var(--bad); }
-  .invite-code { font-size: 20px; font-weight: 700; letter-spacing: 1px; }
-  @media (max-width: 480px) { .big-number { font-size: 72px; } }
+  .winner-card{text-align:center;padding:30px 22px}
+  .winner-card .trophy{width:76px;height:76px;border-radius:24px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.4);color:var(--accent-2);display:flex;align-items:center;justify-content:center;margin:0 auto 16px}
+  .winner-card .trophy svg{width:38px;height:38px}
 </style>
 </head>
 <body>
-<main id="app"><p class="muted">Loading...</p></main>
+<div id="app"></div>
 <div id="overlay"></div>
+<div id="toasts" aria-live="polite"></div>
 <script>
 "use strict";
 var app = document.getElementById("app");
 var overlay = document.getElementById("overlay");
-var me = null;
+var me = null;                 // /api/me payload
+var summaries = null;          // /api/challenges list
+var primary = null;            // full state of the primary challenge
+var pendingJoinCode = null;    // invite code to join right after sign-in
 var countdownTimer = null;
+var countdownDeadline = 0;
+var lastFocus = null;
+
+var ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/><path d="M15.8 4.9a3.5 3.5 0 0 1 0 6.4"/><path d="M17.6 15.4c2 .7 3.3 2.2 3.9 4.6"/>',
+  camera: '<path d="M4 8h2.6L8.6 4.5h6.8L17.4 8H20a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.6"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/>',
+  check: '<path d="M4 12.5 9.5 18 20 6.5"/>',
+  x: '<path d="M5 5l14 14M19 5L5 19"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  bell: '<path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
+  heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7z"/>',
+  chevR: '<path d="M9 5l7 7-7 7"/>',
+  chevL: '<path d="M15 5l-7 7 7 7"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  hourglass: '<path d="M6 3h12M6 21h12M7.5 3c0 4.5 9 5.5 9 9s-9 4.5-9 9M16.5 3c0 4.5-9 5.5-9 9s9 4.5 9 9"/>',
+  eye: '<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M4 4l16 16"/><path d="M9.9 5.2A9.6 9.6 0 0 1 12 5c6 0 9.5 7 9.5 7a17.6 17.6 0 0 1-3 3.7M6.1 6.6A16.9 16.9 0 0 0 2.5 12S6 19 12 19c1.5 0 2.9-.4 4.1-1"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+  trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a1 1 0 0 0-1 1c0 2.2 1.8 4 4 4M17 6h3a1 1 0 0 1 1 1c0 2.2-1.8 4-4 4"/>',
+  video: '<rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21.5 7v10l-6-3.5"/>',
+  edit: '<path d="M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5 3.5 20 5 15.5z"/>',
+  alert: '<path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.1"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/>',
+  play: '<path d="M7 4.5v15l13-7.5z"/>'
+};
+function icon(name, cls) {
+  return '<svg class="ic ' + (cls || "") + '" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + "</svg>";
+}
+var FLAME_PATH = "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z";
+function flameSvg(cls) {
+  return '<svg class="' + (cls || "") + '" viewBox="0 0 24 24" aria-hidden="true"><path d="' + FLAME_PATH + '"/></svg>';
+}
+function logoMark() {
+  return '<span class="logo-mark">' + flameSvg() + "</span>";
+}
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
     return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
   });
 }
+function fmt(n) { return Number(n || 0).toLocaleString("en-NG"); }
 function csrf() {
   var m = document.cookie.match(/(?:^|; )om_csrf=([^;]*)/);
   return m ? decodeURIComponent(m[1]) : "";
@@ -195,93 +426,1370 @@ function api(path, options) {
   options = options || {};
   options.headers = options.headers || {};
   if (options.method && options.method !== "GET") options.headers["x-csrf-token"] = csrf();
-  if (options.json) {
+  if (options.json !== undefined) {
     options.headers["content-type"] = "application/json";
     options.body = JSON.stringify(options.json);
     delete options.json;
   }
   return fetch(path, options).then(function (res) {
     return res.json().catch(function () { return {}; }).then(function (data) {
-      if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
+      if (!res.ok) {
+        var err = new Error(data.error || "Something went wrong. Try again.");
+        err.status = res.status;
+        throw err;
+      }
       return data;
     });
   });
 }
-function fmt(n) { return Number(n).toLocaleString("en-NG"); }
-function niceDate(dateStr) {
-  var d = new Date(dateStr + "T12:00:00Z");
-  return d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+function parseTime(v) {
+  if (v == null) return null;
+  if (typeof v === "number") return v < 1e12 ? v * 1000 : v;
+  var n = Number(v);
+  if (!isNaN(n) && String(v).trim().length >= 10) return n < 1e12 ? n * 1000 : n;
+  var t = Date.parse(v);
+  return isNaN(t) ? null : t;
+}
+function timeAgo(v) {
+  var t = parseTime(v);
+  if (!t) return "";
+  var s = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  if (s < 60) return "just now";
+  var m = Math.floor(s / 60);
+  if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+  var h = Math.floor(m / 60);
+  if (h < 24) return h + (h === 1 ? " hour ago" : " hours ago");
+  var d = Math.floor(h / 24);
+  if (d < 7) return d + (d === 1 ? " day ago" : " days ago");
+  return new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 function shortDate(dateStr) {
+  if (!dateStr) return "";
   var d = new Date(dateStr + "T12:00:00Z");
   return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
-function avatarHtml(user) {
-  if (user.picture) return '<img class="avatar" src="' + esc(user.picture) + '" alt="">';
-  var initial = esc((user.name || "?").trim().charAt(0).toUpperCase() || "?");
-  return '<div class="avatar-fallback" aria-hidden="true">' + initial + "</div>";
+function niceDate(dateStr) {
+  if (!dateStr) return "";
+  var d = new Date(dateStr + "T12:00:00Z");
+  return d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 }
-function topbar() {
-  return '<div class="topbar"><a class="wordmark" href="/">One <span>More</span></a>' +
-    (me && me.user ? '<button class="quiet" id="logout">Sign out</button>' : "") + "</div>";
+var AVATAR_COLORS = ["#c2512c", "#7a5c2e", "#4d7a4a", "#7a4a63", "#4a6a7a", "#8a5a33", "#5f5a8a"];
+function avatarHtml(user, cls) {
+  cls = cls || "";
+  var name = (user && user.name) || "?";
+  if (user && user.picture) {
+    return '<img class="avatar ' + cls + '" src="' + esc(user.picture) + '" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML=window.__avatarFallback(this.dataset.name,this.dataset.cls)" data-name="' + esc(name) + '" data-cls="' + cls + '">';
+  }
+  return window.__avatarFallback(name, cls);
 }
-function wireTopbar() {
-  var b = document.getElementById("logout");
-  if (b) b.onclick = function () {
-    api("/auth/logout", { method: "POST" }).then(function () { location.href = "/"; });
-  };
+window.__avatarFallback = function (name, cls) {
+  var clean = String(name || "?").trim();
+  var parts = clean.split(/\\s+/);
+  var initials = (parts[0].charAt(0) + (parts[1] ? parts[1].charAt(0) : "")).toUpperCase();
+  var hash = 0;
+  for (var i = 0; i < clean.length; i++) hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  var color = AVATAR_COLORS[hash % AVATAR_COLORS.length];
+  return '<span class="avatar avatar-fallback ' + (cls || "") + '" style="background:' + color + '" aria-hidden="true">' + esc(initials || "?") + "</span>";
+};
+function firstName(name) { return String(name || "").trim().split(/\\s+/)[0] || ""; }
+function greetingWord() {
+  var h = new Date().getHours();
+  if (h < 12) return "Morning";
+  if (h < 17) return "Afternoon";
+  return "Evening";
 }
-function showError(err) {
-  app.innerHTML = topbar() + '<h1>That did not work</h1><p class="error-text">' + esc(err.message) +
-    '</p><p><a href="/">Go back to your challenges</a></p>';
-  wireTopbar();
+function vibrate(ms) { if (navigator.vibrate) { try { navigator.vibrate(ms || 12); } catch (e) {} } }
+
+function toast(msg, bad) {
+  var box = document.getElementById("toasts");
+  var el = document.createElement("div");
+  el.className = "toast" + (bad ? " bad" : "");
+  el.innerHTML = icon(bad ? "alert" : "check") + "<span>" + esc(msg) + "</span>";
+  box.appendChild(el);
+  setTimeout(function () { el.remove(); }, 4200);
+}
+function copyText(text, doneMsg) {
+  function done() { toast(doneMsg || "Copied"); }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+  } else { fallbackCopy(text); done(); }
+}
+function fallbackCopy(text) {
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  ta.remove();
 }
 
-// ---------- signed out ----------
+/* ---------- sheets ---------- */
+function openSheet(html, label) {
+  lastFocus = document.activeElement;
+  overlay.innerHTML =
+    '<div class="sheet-backdrop" data-backdrop><div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(label || "Dialog") + '">' +
+    '<div class="sheet-grab" aria-hidden="true"></div>' + html + "</div></div>";
+  var backdrop = overlay.querySelector("[data-backdrop]");
+  backdrop.addEventListener("mousedown", function (e) { if (e.target === backdrop) closeSheet(); });
+  document.addEventListener("keydown", sheetKeys);
+  var first = overlay.querySelector("input, select, textarea, button:not([data-close])");
+  if (first) setTimeout(function () { first.focus(); }, 30);
+  overlay.querySelectorAll("[data-close]").forEach(function (b) { b.onclick = closeSheet; });
+  return overlay.querySelector(".sheet");
+}
+function sheetKeys(e) { if (e.key === "Escape") closeSheet(); }
+function closeSheet() {
+  overlay.innerHTML = "";
+  document.removeEventListener("keydown", sheetKeys);
+  if (lastFocus && lastFocus.focus) lastFocus.focus();
+}
+function sheetHead(title) {
+  return '<div class="sheet-head"><h2>' + esc(title) + '</h2><button class="icon-btn" data-close aria-label="Close">' + icon("x") + "</button></div>";
+}
+
+/* ---------- skeletons and errors ---------- */
+function skCard(lines) {
+  var h = '<div class="card" aria-hidden="true"><div class="row"><div class="sk sk-circle" style="width:48px;height:48px"></div>' +
+    '<div class="grow"><div class="sk sk-line" style="width:45%"></div><div class="sk sk-line" style="width:70%;margin-top:9px"></div></div></div>';
+  for (var i = 0; i < (lines || 0); i++) h += '<div class="sk" style="height:120px;margin-top:16px"></div>';
+  return h + "</div>";
+}
+function skeletonView(kind) {
+  if (kind === "home") {
+    return '<div class="stack" role="status" aria-label="Please wait">' +
+      '<div class="row"><div class="sk sk-circle" style="width:52px;height:52px"></div><div class="grow"><div class="sk sk-line" style="width:40%;height:22px"></div><div class="sk sk-line" style="width:55%;margin-top:9px"></div></div></div>' +
+      '<div class="sk" style="height:150px;border-radius:24px"></div>' +
+      '<div class="sk" style="height:300px;border-radius:24px"></div>' + skCard(1) + "</div>";
+  }
+  if (kind === "feed") return '<div class="stack" role="status" aria-label="Please wait">' + skCard(1) + skCard(1) + "</div>";
+  return '<div class="stack" role="status" aria-label="Please wait">' +
+    '<div class="sk sk-line" style="width:45%;height:30px"></div>' + skCard(0) + skCard(0) + skCard(1) + "</div>";
+}
+function errorView(err, retryFn) {
+  var view = document.getElementById("view");
+  if (!view) return;
+  view.innerHTML = '<div class="card error-box"><div class="empty-ic" style="margin:0 auto 16px;width:64px;height:64px;border-radius:20px;background:var(--bad-soft);display:flex;align-items:center;justify-content:center;color:var(--bad)">' +
+    icon("alert", "lg") + "</div><h2>That did not work</h2>" +
+    '<p class="muted" style="margin:10px 0 20px">' + esc(err.message || "Something went wrong.") + "</p>" +
+    '<button class="btn primary" id="retry-btn">' + icon("refresh", "sm") + "Try again</button></div>";
+  document.getElementById("retry-btn").onclick = retryFn;
+}
+
+/* ---------- proof video cards ---------- */
+function proofCardHtml(p, opts) {
+  opts = opts || {};
+  var meta = [];
+  if (p.challengeName && opts.showChallenge) meta.push(esc(p.challengeName));
+  if (p.dayDate) meta.push(esc(shortDate(p.dayDate)));
+  var ago = timeAgo(p.createdAt);
+  if (ago) meta.push(esc(ago));
+  return '<article class="card proof-card">' +
+    '<div class="proof-head">' + avatarHtml(p) +
+    '<div class="grow"><div class="who">' + esc(p.name) + (p.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
+    '<div class="meta">' + meta.join(" &middot; ") + "</div></div>" +
+    (p.reps ? '<span class="reps-chip">' + fmt(p.reps) + " reps</span>" : "") + "</div>" +
+    '<div class="video-wrap"><video preload="metadata" playsinline src="/api/proofs/' + encodeURIComponent(p.id) + '/video" aria-label="Proof video from ' + esc(p.name) + '"></video>' +
+    '<button class="play-overlay" data-play aria-label="Play video from ' + esc(p.name) + '"><span class="play-circle">' + icon("play") + "</span></button></div>" +
+    '<div class="proof-foot"><p class="proof-note">' + esc(p.note || "") + "</p>" +
+    '<button class="kudos-btn" data-kudos="' + esc(p.id) + '" aria-pressed="' + (p.kudosByMe ? "true" : "false") + '" aria-label="Give kudos to ' + esc(p.name) + '">' +
+    icon("heart") + '<span data-kudos-count>' + fmt(p.kudosCount || 0) + "</span></button></div></article>";
+}
+function wireProofCards(root) {
+  (root || document).querySelectorAll("[data-play]").forEach(function (btn) {
+    btn.onclick = function () {
+      var video = btn.parentElement.querySelector("video");
+      btn.remove();
+      video.controls = true;
+      video.play().catch(function () {});
+      video.onclick = function () { if (video.paused) video.play().catch(function () {}); else video.pause(); };
+    };
+  });
+  (root || document).querySelectorAll("[data-kudos]").forEach(function (btn) {
+    btn.onclick = function () {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      var pressed = btn.getAttribute("aria-pressed") === "true";
+      var countEl = btn.querySelector("[data-kudos-count]");
+      var count = Number(countEl.textContent.replace(/[^0-9]/g, "")) || 0;
+      btn.setAttribute("aria-pressed", pressed ? "false" : "true");
+      countEl.textContent = fmt(Math.max(0, count + (pressed ? -1 : 1)));
+      vibrate(10);
+      api("/api/proofs/" + encodeURIComponent(btn.getAttribute("data-kudos")) + "/kudos", { method: "POST", json: {} })
+        .then(function (r) {
+          btn.setAttribute("aria-pressed", r.kudosByMe ? "true" : "false");
+          countEl.textContent = fmt(r.kudosCount || 0);
+        })
+        .catch(function (err) {
+          btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+          countEl.textContent = fmt(count);
+          toast(err.message, true);
+        })
+        .then(function () { btn.disabled = false; });
+    };
+  });
+}
+/* ---------- shell ---------- */
+var NAV = [
+  { route: "home", label: "Home", icon: "home" },
+  { route: "friends", label: "Friends", icon: "users" },
+  { route: "record", label: "Record", icon: "camera" },
+  { route: "history", label: "History", icon: "calendar" },
+  { route: "profile", label: "Profile", icon: "user" }
+];
+function currentRoute() {
+  var h = location.hash.replace(/^#\\/?/, "");
+  var parts = h.split("/");
+  return { name: parts[0] || "home", arg: parts[1] ? decodeURIComponent(parts[1]) : null };
+}
+function renderShell() {
+  var streak = primary ? primary.streak : 0;
+  var sideLinks = NAV.filter(function (n) { return n.route !== "record"; }).map(function (n) {
+    return '<a class="navlink" data-nav="' + n.route + '" href="#/' + n.route + '">' + icon(n.icon) + n.label + "</a>";
+  }).join("");
+  var bottomLinks = NAV.map(function (n) {
+    if (n.route === "record") {
+      return '<a class="record" data-nav="record" href="#/record"><span class="record-btn">' + icon("camera") + "</span><span>Record</span></a>";
+    }
+    return '<a data-nav="' + n.route + '" href="#/' + n.route + '"><span class="nav-ic">' + icon(n.icon) + "</span><span>" + n.label + "</span></a>";
+  }).join("");
+  app.innerHTML =
+    '<div class="shell">' +
+    '<aside class="sidebar"><a class="logo" href="#/home">' + logoMark() + "One More</a>" +
+    sideLinks +
+    '<a class="navlink record-link" data-nav="record" href="#/record">' + icon("camera") + "Record proof</a>" +
+    '<div class="side-foot"><div class="card flat" style="padding:16px"><div class="row">' +
+    '<span style="color:var(--accent);display:flex">' + flameSvg() + "</span>" +
+    '<div><div style="font-weight:850;font-size:19px" data-streak-count>' + fmt(streak) + ' day streak</div>' +
+    '<div class="muted small">Everyone posted, every day.</div></div></div>' +
+    '<div class="row" style="margin-top:14px">' + avatarHtml(me.user, "sm") +
+    '<div class="grow" style="min-width:0"><div style="font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(me.user.name) + '</div>' +
+    '<div class="faint tiny" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(me.user.email || "") + "</div></div></div></div></div></aside>" +
+    '<div class="grow" style="min-width:0">' +
+    '<header class="topbar"><a class="logo" href="#/home">' + logoMark() + "One More</a>" +
+    '<span class="streak-pill" aria-label="Current streak">' + flameSvg() + '<span data-streak-count>' + fmt(streak) + "</span></span>" +
+    '<a href="#/profile" aria-label="Your profile">' + avatarHtml(me.user, "sm") + "</a></header>" +
+    '<main class="content" id="view"></main></div>' +
+    '<nav class="bottomnav" aria-label="Main">' + bottomLinks + "</nav></div>";
+  app.querySelector(".streak-pill svg").style.width = "17px";
+  app.querySelector(".streak-pill svg").style.height = "17px";
+  var sideFlame = app.querySelector(".side-foot svg");
+  if (sideFlame) { sideFlame.style.width = "34px"; sideFlame.style.height = "34px"; sideFlame.style.fill = "var(--accent)"; }
+  markNav();
+}
+function markNav() {
+  var r = currentRoute();
+  var active = r.name === "challenge" ? "home" : r.name;
+  document.querySelectorAll("[data-nav]").forEach(function (a) {
+    var on = a.getAttribute("data-nav") === active;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+}
+function updateStreakPill() {
+  var streak = primary ? primary.streak : 0;
+  document.querySelectorAll("[data-streak-count]").forEach(function (el) {
+    el.textContent = el.closest(".side-foot") ? fmt(streak) + " day streak" : fmt(streak);
+  });
+}
+function stopCountdown() {
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+}
+function startCountdown(msToMidnight) {
+  stopCountdown();
+  countdownDeadline = Date.now() + Math.max(0, msToMidnight || 0);
+  function tick() {
+    var ms = Math.max(0, countdownDeadline - Date.now());
+    var h = Math.floor(ms / 3600000);
+    var m = Math.floor((ms % 3600000) / 60000);
+    var s = Math.floor((ms % 60000) / 1000);
+    var text = h + "h " + (m < 10 ? "0" : "") + m + "m " + (s < 10 ? "0" : "") + s + "s";
+    document.querySelectorAll("[data-countdown]").forEach(function (el) { el.textContent = text; });
+  }
+  tick();
+  countdownTimer = setInterval(tick, 1000);
+}
+function selectedChallengeId() {
+  try { return localStorage.getItem("om_challenge"); } catch (e) { return null; }
+}
+function setSelectedChallengeId(id) {
+  try { localStorage.setItem("om_challenge", id); } catch (e) {}
+}
+function pickPrimary(list) {
+  if (!list || !list.length) return null;
+  var wanted = selectedChallengeId();
+  var byId = list.filter(function (c) { return c.id === wanted; })[0];
+  if (byId) return byId;
+  return list.filter(function (c) { return c.phase === "active"; })[0] ||
+    list.filter(function (c) { return c.phase === "before"; })[0] || list[0];
+}
+function refreshChallenges() {
+  return api("/api/challenges").then(function (data) {
+    summaries = data.challenges || [];
+    var p = pickPrimary(summaries);
+    if (!p) { primary = null; updateStreakPill(); return null; }
+    return api("/api/challenges/" + encodeURIComponent(p.id)).then(function (full) {
+      primary = full;
+      updateStreakPill();
+      return full;
+    });
+  });
+}
+function phaseOf(c) {
+  if (c.phase) return c.phase;
+  if (c.winner) return "finished";
+  return "active";
+}
+function summaryLine(c) {
+  var phase = phaseOf(c);
+  if (phase === "before") return "Starts " + shortDate(c.startDate) + ". Day 1 is " + (c.startReps || 1) + " " + (c.exercise || "push-ups") + ".";
+  if (phase === "finished") return c.winnerName ? c.winnerName + " won. Dinner is owed." : "Finished.";
+  return "Day " + c.dayNumber + " of " + (c.durationDays || 365) + ". Today: " + c.repsToday + " " + (c.exercise || "push-ups") + ". " +
+    (c.postedToday ? "Your video is in." : "Your video is not in yet.");
+}
+function weekRowHtml(week) {
+  if (!week || !week.length) return "";
+  var days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return '<div class="week-row" aria-label="This week">' + week.map(function (d) {
+    var dow = days[new Date(d.date + "T12:00:00Z").getUTCDay()];
+    var cls = d.complete ? "done" : d.isToday ? "today" : d.isFuture ? "" : "missed";
+    var inner = d.complete ? icon("check") : (!d.isFuture && !d.isToday ? icon("x") : "");
+    var label = dow + " " + shortDate(d.date) + (d.complete ? ", done" : d.isToday ? ", today" : d.isFuture ? ", upcoming" : ", missed");
+    return '<div class="week-day ' + cls + '" title="' + esc(label) + '"><span class="d">' + dow.slice(0, 1) + '</span><span class="c">' + inner + "</span></div>";
+  }).join("") + "</div>";
+}
+function ringHtml(dayNumber, durationDays) {
+  var pct = Math.min(1, Math.max(0, dayNumber / (durationDays || 365)));
+  var r = 44, circ = 2 * Math.PI * r;
+  return '<div class="ring-wrap" role="img" aria-label="Day ' + dayNumber + " of " + (durationDays || 365) + '">' +
+    '<svg width="104" height="104" viewBox="0 0 104 104"><circle cx="52" cy="52" r="' + r + '" fill="none" stroke="var(--surface-3)" stroke-width="9"/>' +
+    '<circle cx="52" cy="52" r="' + r + '" fill="none" stroke="var(--accent)" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + circ.toFixed(1) + '" stroke-dashoffset="' + (circ * (1 - pct)).toFixed(1) + '"/></svg>' +
+    '<div class="ring-label"><span class="a">Day ' + fmt(dayNumber) + '</span><span class="b">of ' + fmt(durationDays || 365) + "</span></div></div>";
+}
+function memberStateHtml(c, m) {
+  var phase = phaseOf(c);
+  var badge;
+  if (m.out) badge = '<span class="state-badge out"><span class="dot">' + icon("x") + "</span>Out</span>";
+  else if (phase === "before") badge = '<span class="state-badge">Waiting for day 1</span>';
+  else if (m.postedToday) badge = '<span class="state-badge done"><span class="dot">' + icon("check") + "</span>Done</span>";
+  else badge = '<span class="state-badge"><span class="dot">' + icon("clock") + "</span>Not yet</span>";
+  return '<div class="member-state">' + avatarHtml(m, "sm") +
+    '<div class="grow" style="min-width:0"><div class="member-name">' + esc(m.name) + (m.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
+    '<div class="faint tiny">' + fmt(m.repsDone) + " " + esc(c.exercise || "push-ups") + " so far, " + fmt(m.daysPosted) + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
+    badge + "</div>";
+}
+/* ---------- home ---------- */
+function viewHome() {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("home");
+  Promise.all([refreshChallenges(), api("/api/feed").catch(function () { return { proofs: [] }; })])
+    .then(function (results) {
+      if (currentRoute().name !== "home") return;
+      drawHome(results[1].proofs || []);
+    })
+    .catch(function (err) { if (currentRoute().name === "home") errorView(err, viewHome); });
+}
+function drawHome(feed) {
+  var view = document.getElementById("view");
+  var c = primary;
+  var main = "";
+  main += '<div class="greeting">' + avatarHtml(me.user) +
+    '<div class="grow"><h1>' + greetingWord() + ", " + esc(firstName(me.user.name)) + "</h1>" +
+    '<p class="muted small">' + (c && phaseOf(c) === "active"
+      ? "Day " + c.dayNumber + ". " + c.repsToday + " " + esc(c.exercise || "push-ups") + " before midnight."
+      : "Here is where your challenge stands.") + "</p></div></div>";
+
+  if (c && c.nudgesForMe && c.nudgesForMe.length) {
+    main += c.nudgesForMe.map(function (n) {
+      return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post today's video before midnight.</span></div>";
+    }).join("");
+    api("/api/challenges/" + encodeURIComponent(c.id) + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
+  }
+
+  if (!summaries || !summaries.length) {
+    main += '<div class="card empty"><div class="empty-ic">' + flameSvg() + "</div>" +
+      "<h2>No challenge yet</h2>" +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Start the 2027 push-up challenge and send your friend the invite link. Or join theirs with a code.</p>' +
+      '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
+      '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
+      '<button class="btn big" data-join>Join with code</button></div></div>';
+  } else {
+    main += streakCardHtml(c);
+    main += todayCardHtml(c);
+  }
+
+  if (feed.length) {
+    main += '<div class="section-head"><h2>Proof from your people</h2><a class="small" href="#/friends" style="font-weight:700">Friends</a></div>' +
+      feed.map(function (p) { return proofCardHtml(p, { showChallenge: summaries && summaries.length > 1 }); }).join("");
+  } else if (summaries && summaries.length) {
+    main += '<div class="section-head"><h2>Proof from your people</h2></div>' +
+      '<div class="card empty"><div class="empty-ic">' + icon("video", "lg") + "</div>" +
+      "<h3>No proof videos yet</h3>" +
+      '<p class="muted small" style="margin-top:8px">When you or your friend posts today\\'s video, it shows up here.</p></div>';
+  }
+
+  if (summaries && summaries.length) {
+    main += '<div class="section-head"><h2>Your challenges</h2></div>' +
+      summaries.map(function (s) {
+        return '<a class="challenge-row" href="#/challenge/' + encodeURIComponent(s.id) + '">' +
+          '<span style="color:var(--accent);display:flex">' + flameSvg() + "</span>" +
+          '<span class="grow"><span class="name">' + esc(s.name) + '</span><span class="sub" style="display:block">' + esc(summaryLine(s)) + "</span></span>" +
+          (s.streak ? '<span class="chip warn">' + flameSvg() + fmt(s.streak) + "</span>" : "") +
+          '<span class="chev">' + icon("chevR") + "</span></a>";
+      }).join("") +
+      '<div class="two-actions"><button class="btn" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
+      '<button class="btn" data-join>Join with code</button></div>';
+  }
+
+  var rail = "";
+  if (c) {
+    rail = '<aside class="rail" aria-label="Streak and invite">' + streakCardHtml(c, true) +
+      '<div class="card"><h3>Invite your friend</h3>' +
+      '<p class="muted small" style="margin:8px 0 4px">Send the link. They sign in and they are in.</p>' +
+      '<p class="invite-code-big" style="font-size:22px">' + esc(c.inviteCode) + "</p>" +
+      '<div class="copy-row"><input class="input" readonly value="' + esc(c.inviteUrl) + '" aria-label="Invite link" data-invite-input>' +
+      '<button class="btn small-btn" data-copy-invite>' + icon("copy", "sm") + "Copy</button></div></div></aside>";
+  }
+  view.innerHTML = '<div class="home-grid"><div class="stack home-main">' + main + "</div>" + rail + "</div>";
+  view.querySelectorAll(".challenge-row svg, .chip svg, .empty-ic svg").forEach(function (s) {
+    if (!s.classList.contains("ic")) { s.style.width = "22px"; s.style.height = "22px"; s.style.fill = "var(--accent)"; }
+  });
+  wireProofCards(view);
+  wireCreateJoin(view);
+  view.querySelectorAll("[data-copy-invite]").forEach(function (btn) {
+    btn.onclick = function () {
+      var input = btn.parentElement.querySelector("[data-invite-input]");
+      copyText(input.value, "Invite link copied");
+    };
+  });
+  if (c && phaseOf(c) === "active") startCountdown(c.msToMidnight);
+}
+function streakCardHtml(c, compact) {
+  if (!c) return "";
+  var phase = phaseOf(c);
+  var notPosted = (c.members || []).filter(function (m) { return !m.out && !m.postedToday; });
+  var hourglass = "";
+  if (phase === "active" && c.msToMidnight < 4 * 3600 * 1000 && notPosted.length) {
+    var names = notPosted.map(function (m) { return m.isMe ? "You" : firstName(m.name); }).join(" and ");
+    hourglass = '<div class="hourglass-note">' + icon("hourglass") + "<span>Under 4 hours to midnight and " +
+      esc(names) + (notPosted.length === 1 && !notPosted[0].isMe ? " has" : " have") +
+      " not posted. The streak is on the line.</span></div>";
+  }
+  var title = phase === "before" ? "Streak starts " + shortDate(c.startDate)
+    : c.streak === 1 ? "1 day streak" : fmt(c.streak) + " day streak";
+  var sub = phase === "before" ? "Post on day 1 and the flame lights."
+    : "Everyone posted, every day. Best so far: " + fmt(c.bestStreak || c.streak) + ".";
+  return '<section class="streak-card" aria-label="Your streak"><div class="streak-top">' +
+    '<div class="streak-flame">' + flameSvg() + '<span class="count">' + fmt(c.streak) + "</span></div>" +
+    '<div class="grow" style="min-width:0"><h2 style="font-size:22px">' + esc(title) + "</h2>" +
+    '<p class="muted small" style="margin-top:3px">' + esc(sub) + "</p></div></div>" +
+    weekRowHtml(c.week) + (compact ? "" : hourglass) + "</section>" + (compact ? hourglass : "");
+}
+function todayCardHtml(c) {
+  if (!c) return "";
+  var phase = phaseOf(c);
+  var meMember = (c.members || []).filter(function (m) { return m.isMe; })[0];
+  var head = '<div class="row" style="justify-content:space-between;gap:10px"><span class="chip">' + esc(c.name) + "</span>" +
+    '<a class="small" href="#/challenge/' + encodeURIComponent(c.id) + '" style="font-weight:700">Challenge details</a></div>';
+  if (phase === "before") {
+    return '<section class="today-card stack" style="gap:14px">' + head +
+      '<div><p class="muted" style="font-weight:650">Starts ' + esc(niceDate(c.startDate)) + '</p>' +
+      '<div class="reps-huge">' + fmt(c.startReps || 1) + "</div>" +
+      "<p><strong>" + esc(c.exercise || "push-ups") + " on day 1</strong>, then " + (c.dailyIncrease == null ? 1 : c.dailyIncrease) +
+      " more every day. Day 365 is " + fmt(c.repsOnLastDay || 365) + ". Total: " + fmt(c.totalReps) + " each.</p></div>" +
+      '<div class="member-states" style="margin:0">' + (c.members || []).map(function (m) { return memberStateHtml(c, m); }).join("") + "</div>" +
+      '<p class="muted small">Send your friend the invite link from the challenge page so they are in before day 1.</p></section>';
+  }
+  if (phase === "finished" || c.winner) {
+    var winner = (c.members || []).filter(function (m) { return m.userId === c.winner; })[0];
+    return '<section class="today-card winner-card">' + head +
+      '<div class="trophy">' + icon("trophy") + "</div>" +
+      "<h2 style=\\"font-size:26px\\">" + (winner ? esc(winner.name) + " wins" : "It is over") + "</h2>" +
+      '<p class="muted" style="margin:10px 0 20px">' + esc(c.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
+      '<a class="btn primary big block" href="#/challenge/' + encodeURIComponent(c.id) + '">See the result</a></section>';
+  }
+  var done = meMember && meMember.postedToday;
+  var out = meMember && meMember.out;
+  var action;
+  if (out) action = '<div class="warn-box">' + icon("alert") + "<span>You missed a day, so you are out of this one. You can still watch and give kudos.</span></div>";
+  else if (done) action = '<a class="btn good big block" href="#/record">' + icon("check") + "Done today. Replace video</a>";
+  else action = '<a class="btn primary big block" href="#/record">' + icon("camera") + "Record proof</a>";
+  return '<section class="today-card">' + head +
+    '<div class="today-top" style="margin-top:16px"><div><p class="muted" style="font-weight:650">Today you owe</p>' +
+    '<div class="reps-huge">' + fmt(c.repsToday) + "</div>" +
+    '<p style="font-weight:750;font-size:18px">' + esc(c.exercise || "push-ups") + "</p></div>" +
+    ringHtml(c.dayNumber, c.durationDays) + "</div>" +
+    '<p class="countdown">' + icon("clock") + '<span>Video in before midnight. <span class="time" data-countdown></span> left</span></p>' +
+    '<div class="member-states">' + (c.members || []).map(function (m) { return memberStateHtml(c, m); }).join("") + "</div>" +
+    action + "</section>";
+}
+function wireCreateJoin(root) {
+  root.querySelectorAll("[data-create]").forEach(function (b) { b.onclick = openCreateSheet; });
+  root.querySelectorAll("[data-join]").forEach(function (b) { b.onclick = openJoinSheet; });
+}
+
+/* ---------- create and join sheets ---------- */
+function openCreateSheet() {
+  var sheet = openSheet(
+    sheetHead("Create a challenge") +
+    '<p class="muted small">The defaults are the 2027 push-up challenge. Change anything you want.</p>' +
+    '<form id="create-form" class="form-grid" novalidate>' +
+    '<div><label class="field" for="f-name">Challenge name</label><input class="input" id="f-name" value="One More 2027" required maxlength="80"></div>' +
+    '<div class="form-2"><div><label class="field" for="f-exercise">Exercise</label><input class="input" id="f-exercise" value="push-ups" required maxlength="40"></div>' +
+    '<div><label class="field" for="f-start">Start date</label><input class="input" type="date" id="f-start" value="2027-01-01" required></div></div>' +
+    '<div class="form-2"><div><label class="field" for="f-reps">Reps on day 1</label><input class="input" type="number" id="f-reps" value="1" min="1" max="1000" required></div>' +
+    '<div><label class="field" for="f-increase">Extra reps each day</label><input class="input" type="number" id="f-increase" value="1" min="0" max="100" required></div></div>' +
+    '<div><label class="field" for="f-stake">What the loser owes</label><input class="input" id="f-stake" value="Loser buys dinner, winner picks the place" maxlength="140"></div>' +
+    '<div><label class="field" for="f-tz">Timezone for the midnight deadline</label>' +
+    '<select class="input" id="f-tz"><option selected>Africa/Lagos</option><option>Africa/Accra</option><option>Europe/London</option><option>America/New_York</option><option>Asia/Dubai</option><option>UTC</option></select></div>' +
+    '<p class="muted small" id="f-total"></p><div id="f-error"></div>' +
+    '<button type="submit" class="btn primary big block" id="f-submit">Create challenge</button></form>',
+    "Create a challenge");
+  function updateTotal() {
+    var reps = Number(sheet.querySelector("#f-reps").value) || 0;
+    var inc = Number(sheet.querySelector("#f-increase").value) || 0;
+    var last = reps + 364 * inc;
+    sheet.querySelector("#f-total").textContent =
+      "365 days. Day 365 is " + fmt(last) + " reps. Total for the year: " + fmt(365 * (reps + last) / 2) + " each.";
+  }
+  ["#f-reps", "#f-increase"].forEach(function (sel) {
+    sheet.querySelector(sel).addEventListener("input", updateTotal);
+  });
+  updateTotal();
+  sheet.querySelector("#create-form").onsubmit = function (e) {
+    e.preventDefault();
+    var btn = sheet.querySelector("#f-submit");
+    var name = sheet.querySelector("#f-name").value.trim();
+    if (!name) { sheet.querySelector("#f-error").innerHTML = '<p class="form-err">Give the challenge a name.</p>'; return; }
+    btn.disabled = true;
+    btn.textContent = "Creating...";
+    api("/api/challenges", { method: "POST", json: {
+      name: name,
+      exercise: sheet.querySelector("#f-exercise").value.trim() || "push-ups",
+      startDate: sheet.querySelector("#f-start").value,
+      startReps: Number(sheet.querySelector("#f-reps").value),
+      dailyIncrease: Number(sheet.querySelector("#f-increase").value),
+      stake: sheet.querySelector("#f-stake").value.trim(),
+      timezone: sheet.querySelector("#f-tz").value
+    }}).then(function (r) {
+      closeSheet();
+      toast("Challenge created. Send your friend the invite link.");
+      setSelectedChallengeId(r.id);
+      location.hash = "#/challenge/" + r.id;
+      if (currentRoute().name === "challenge") route();
+    }).catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = "Create challenge";
+      sheet.querySelector("#f-error").innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+    });
+  };
+}
+function openJoinSheet() {
+  var sheet = openSheet(
+    sheetHead("Join with a code") +
+    '<p class="muted small">Your friend has a code on their challenge page, like K7QX2M. Type it here and you are in.</p>' +
+    '<form id="join-form" class="form-grid" novalidate>' +
+    '<div><label class="field" for="join-code">Invite code</label>' +
+    '<input class="input" id="join-code" autocomplete="off" autocapitalize="characters" placeholder="K7QX2M" style="text-transform:uppercase;letter-spacing:2px;font-weight:800"></div>' +
+    '<div id="join-error"></div>' +
+    '<button type="submit" class="btn primary big block" id="join-submit">Join challenge</button></form>',
+    "Join with a code");
+  sheet.querySelector("#join-form").onsubmit = function (e) {
+    e.preventDefault();
+    var code = sheet.querySelector("#join-code").value.trim().toUpperCase();
+    if (!code) {
+      sheet.querySelector("#join-error").innerHTML = '<p class="form-err">Type the code your friend sent you.</p>';
+      return;
+    }
+    var btn = sheet.querySelector("#join-submit");
+    btn.disabled = true;
+    btn.textContent = "Joining...";
+    api("/api/challenges/join", { method: "POST", json: { code: code } })
+      .then(function (r) {
+        closeSheet();
+        toast("You are in. No video, no day.");
+        setSelectedChallengeId(r.id);
+        location.hash = "#/challenge/" + r.id;
+      })
+      .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = "Join challenge";
+        sheet.querySelector("#join-error").innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+      });
+  };
+}
+/* ---------- friends ---------- */
+function viewFriends() {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  api("/api/friends").then(function (data) {
+    if (currentRoute().name !== "friends") return;
+    drawFriends(data);
+  }).catch(function (err) { if (currentRoute().name === "friends") errorView(err, viewFriends); });
+}
+function drawFriends(data) {
+  var view = document.getElementById("view");
+  var friends = data.friends || [];
+  var challenges = data.challenges || [];
+  var html = '<div class="stack"><div><h1>Friends</h1>' +
+    '<p class="muted" style="margin-top:6px">Everyone in your challenges, and whether today\\'s video is in.</p></div>';
+  if (!friends.length) {
+    html += '<div class="card empty"><div class="empty-ic">' + icon("users", "lg") + "</div>" +
+      "<h2>No friends in yet</h2>" +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">This challenge works with one other person. Send them your invite link below and they land straight in your challenge.</p>' +
+      '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
+      '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
+      '<button class="btn big" data-join>Join with code</button></div></div>';
+  } else {
+    html += friends.map(function (f) {
+      var shared = (f.challenges || []).map(function (c) { return c.name; }).join(", ");
+      var firstChallenge = (f.challenges || [])[0];
+      var status = f.postedToday
+        ? '<span class="chip done">' + icon("check", "sm") + "Posted today</span>"
+        : '<span class="chip warn">' + icon("clock", "sm") + "Not yet today</span>";
+      return '<div class="card friend-card">' + avatarHtml(f) +
+        '<div class="grow" style="min-width:0"><div class="name">' + esc(f.name) + "</div>" +
+        '<div class="sub">' + fmt(f.daysPosted) + (f.daysPosted === 1 ? " day posted" : " days posted") + ", " + fmt(f.totalReps) + " reps total" +
+        (shared ? "<br>" + esc(shared) : "") + "</div>" +
+        '<div style="margin-top:9px">' + status + "</div></div>" +
+        (firstChallenge
+          ? '<button class="btn small-btn' + (f.postedToday ? " secondary" : " primary") + '" data-nudge="' + esc(f.userId) + '" data-challenge="' + esc(firstChallenge.id) + '">' + icon("bell", "sm") + "Nudge</button>"
+          : "") + "</div>";
+    }).join("");
+  }
+  if (challenges.length) {
+    html += '<div class="section-head"><h2>Add a friend</h2></div>' +
+      '<p class="muted small" style="margin-top:-8px">There is no friend list to search. You add a friend by sending them an invite link or code for a challenge. Once they join, they show up here.</p>' +
+      challenges.map(function (c) {
+        return '<div class="card"><div class="row"><div class="grow"><h3>' + esc(c.name) + "</h3>" +
+          '<p class="muted small">' + fmt(c.memberCount) + (c.memberCount === 1 ? " person" : " people") + " in so far</p></div>" +
+          '<span class="invite-code-big" style="font-size:20px">' + esc(c.inviteCode) + "</span></div>" +
+          '<div class="copy-row"><input class="input" readonly value="' + esc(c.inviteUrl) + '" aria-label="Invite link for ' + esc(c.name) + '" data-invite-input>' +
+          '<button class="btn" data-copy-invite>' + icon("copy", "sm") + "Copy link</button>" +
+          '<button class="btn" data-copy-code="' + esc(c.inviteCode) + '">Copy code</button></div></div>';
+      }).join("");
+  }
+  html += "</div>";
+  view.innerHTML = html;
+  wireCreateJoin(view);
+  view.querySelectorAll("[data-copy-invite]").forEach(function (btn) {
+    btn.onclick = function () { copyText(btn.parentElement.querySelector("[data-invite-input]").value, "Invite link copied"); };
+  });
+  view.querySelectorAll("[data-copy-code]").forEach(function (btn) {
+    btn.onclick = function () { copyText(btn.getAttribute("data-copy-code"), "Code copied"); };
+  });
+  view.querySelectorAll("[data-nudge]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true;
+      vibrate(12);
+      api("/api/challenges/" + encodeURIComponent(btn.getAttribute("data-challenge")) + "/nudge",
+        { method: "POST", json: { toUserId: btn.getAttribute("data-nudge") } })
+        .then(function () { btn.innerHTML = icon("check", "sm") + "Nudged"; toast("Nudge sent"); })
+        .catch(function (err) { btn.disabled = false; toast(err.message, true); });
+    };
+  });
+}
+
+/* ---------- record ---------- */
+var recordFile = null;
+var recordUrl = null;
+function viewRecord() {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  refreshChallenges().then(function () {
+    if (currentRoute().name !== "record") return;
+    drawRecord();
+  }).catch(function (err) { if (currentRoute().name === "record") errorView(err, viewRecord); });
+}
+function drawRecord() {
+  var view = document.getElementById("view");
+  recordFile = null;
+  if (recordUrl) { URL.revokeObjectURL(recordUrl); recordUrl = null; }
+  var active = (summaries || []).filter(function (s) { return phaseOf(s) === "active"; });
+  if (!summaries || !summaries.length) {
+    view.innerHTML = '<div class="stack"><h1>Record proof</h1>' +
+      '<div class="card empty"><div class="empty-ic">' + icon("camera", "lg") + "</div>" +
+      "<h2>No challenge yet</h2>" +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Create a challenge or join your friend\\'s first. Then this is where you post your video every night.</p>' +
+      '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
+      '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
+      '<button class="btn big" data-join>Join with code</button></div></div></div>';
+    wireCreateJoin(view);
+    return;
+  }
+  if (!active.length) {
+    var c0 = primary;
+    var msg = c0 && phaseOf(c0) === "before"
+      ? "Your challenge starts " + niceDate(c0.startDate) + ". Day 1 is " + (c0.startReps || 1) + " " + (c0.exercise || "push-ups") + ". Come back then and post the video here."
+      : "There is no active challenge to post to right now.";
+    view.innerHTML = '<div class="stack"><h1>Record proof</h1>' +
+      '<div class="card empty"><div class="empty-ic">' + icon("calendar", "lg") + "</div>" +
+      "<h2>Nothing to record today</h2>" +
+      '<p class="muted" style="margin:10px auto 0;max-width:440px">' + esc(msg) + "</p></div></div>";
+    return;
+  }
+  var chosen = pickPrimary(active);
+  var selector = "";
+  if (active.length > 1) {
+    selector = '<div><label class="field" for="record-challenge">Challenge</label>' +
+      '<select class="input" id="record-challenge">' + active.map(function (s) {
+        return '<option value="' + esc(s.id) + '"' + (s.id === chosen.id ? " selected" : "") + ">" + esc(s.name) + "</option>";
+      }).join("") + "</select></div>";
+  }
+  view.innerHTML = '<div class="stack"><div><h1>Record proof</h1>' +
+    '<p class="muted" style="margin-top:6px" id="record-sub"></p></div>' +
+    selector +
+    '<div id="record-replace"></div>' +
+    '<div class="camera-area" id="camera-area">' +
+    '<div class="cam-ic">' + icon("camera") + "</div>" +
+    '<h2 id="record-owed"></h2>' +
+    '<p class="muted" style="margin:8px auto 22px;max-width:400px">Prop the phone up, hit record, do the reps. One take is fine. Nobody is judging the form.</p>' +
+    '<button class="btn primary big block" id="record-btn" style="max-width:420px;margin:0 auto">' + icon("video") + "Record video</button>" +
+    '<button class="btn block" id="choose-btn" style="max-width:420px;margin:10px auto 0">Choose a video instead</button>' +
+    '<p class="faint small" style="margin-top:16px">Videos up to 20MB. A short clip at normal quality is usually well under that.</p></div>' +
+    '<div id="preview-slot"></div>' +
+    '<div><label class="field" for="proof-note">Note for your friend (optional)</label>' +
+    '<input class="input" id="proof-note" maxlength="140" placeholder="For example: last ten nearly killed me"></div>' +
+    '<div id="upload-slot"></div><div id="record-error"></div>' +
+    '<button class="btn primary big block" id="post-btn" disabled>Post today\\'s proof</button>' +
+    '<input type="file" id="record-input" accept="video/*" capture="environment" hidden>' +
+    '<input type="file" id="choose-input" accept="video/*" hidden></div>';
+
+  var current = chosen;
+  function syncChallenge() {
+    document.getElementById("record-sub").textContent =
+      current.name + ". Day " + current.dayNumber + " of " + (current.durationDays || 365) + ".";
+    document.getElementById("record-owed").textContent =
+      "Today: " + fmt(current.repsToday) + " " + (current.exercise || "push-ups");
+    document.getElementById("record-replace").innerHTML = current.postedToday
+      ? '<div class="warn-box">' + icon("alert") + "<span>You already posted today. Posting again replaces today's video.</span></div>"
+      : "";
+    document.getElementById("post-btn").textContent = current.postedToday ? "Replace today's proof" : "Post today's proof";
+  }
+  syncChallenge();
+  var sel = document.getElementById("record-challenge");
+  if (sel) sel.onchange = function () {
+    current = active.filter(function (s) { return s.id === sel.value; })[0] || current;
+    setSelectedChallengeId(current.id);
+    syncChallenge();
+  };
+  var recordInput = document.getElementById("record-input");
+  var chooseInput = document.getElementById("choose-input");
+  document.getElementById("record-btn").onclick = function () { vibrate(15); recordInput.click(); };
+  document.getElementById("choose-btn").onclick = function () { chooseInput.click(); };
+  [recordInput, chooseInput].forEach(function (input) {
+    input.onchange = function () {
+      if (input.files && input.files[0]) pickRecordFile(input.files[0]);
+      input.value = "";
+    };
+  });
+  function pickRecordFile(file) {
+    var errBox = document.getElementById("record-error");
+    errBox.innerHTML = "";
+    if (file.size > 20 * 1024 * 1024) {
+      recordFile = null;
+      document.getElementById("post-btn").disabled = true;
+      errBox.innerHTML = '<p class="form-err">This video is ' + (file.size / 1048576).toFixed(1) +
+        "MB. The limit is 20MB. Record a shorter one or lower the camera quality and try again.</p>";
+      return;
+    }
+    recordFile = file;
+    if (recordUrl) URL.revokeObjectURL(recordUrl);
+    recordUrl = URL.createObjectURL(file);
+    document.getElementById("preview-slot").innerHTML =
+      '<div class="card" style="padding:16px"><video class="preview-video" controls playsinline src="' + recordUrl + '"></video>' +
+      '<div class="row" style="margin-top:14px"><p class="muted small grow">' + esc(file.name || "Your video") + ", " +
+      (file.size / 1048576).toFixed(1) + 'MB. Watch it back, then post.</p>' +
+      '<button class="btn small-btn" id="retake-btn">Retake</button></div></div>';
+    document.getElementById("camera-area").style.display = "none";
+    document.getElementById("post-btn").disabled = false;
+    document.getElementById("retake-btn").onclick = function () {
+      recordFile = null;
+      document.getElementById("preview-slot").innerHTML = "";
+      document.getElementById("camera-area").style.display = "";
+      document.getElementById("post-btn").disabled = true;
+    };
+  }
+  document.getElementById("post-btn").onclick = function () {
+    if (!recordFile) return;
+    var btn = document.getElementById("post-btn");
+    var errBox = document.getElementById("record-error");
+    btn.disabled = true;
+    btn.textContent = "Posting...";
+    errBox.innerHTML = "";
+    var form = new FormData();
+    form.append("video", recordFile);
+    form.append("note", document.getElementById("proof-note").value.trim());
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/challenges/" + encodeURIComponent(current.id) + "/proof");
+    xhr.setRequestHeader("x-csrf-token", csrf());
+    xhr.upload.onprogress = function (e) {
+      if (!e.lengthComputable) return;
+      var pct = Math.round(e.loaded / e.total * 100);
+      document.getElementById("upload-slot").innerHTML =
+        '<div><div class="progress-track" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100">' +
+        '<div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+        '<p class="muted small" style="margin-top:8px">Uploading your video, ' + pct + "%</p></div>";
+    };
+    xhr.onload = function () {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        vibrate([15, 40, 15]);
+        toast("Proof posted. Day " + current.dayNumber + " is in the bag.");
+        location.hash = "#/home";
+        if (currentRoute().name === "home") route();
+      } else {
+        var msg = "Upload failed. Try again.";
+        try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
+        fail(msg);
+      }
+    };
+    xhr.onerror = function () { fail("Upload failed. Check your connection and try again."); };
+    function fail(msg) {
+      document.getElementById("upload-slot").innerHTML = "";
+      errBox.innerHTML = '<p class="form-err">' + esc(msg) + "</p>";
+      btn.disabled = false;
+      syncChallenge();
+    }
+    xhr.send(form);
+  };
+}
+/* ---------- history ---------- */
+var historyState = { challengeId: null, month: null, data: null, full: null };
+function viewHistory() {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  refreshChallenges().then(function () {
+    if (currentRoute().name !== "history") return;
+    if (!summaries || !summaries.length) {
+      view.innerHTML = '<div class="stack"><h1>History</h1>' +
+        '<div class="card empty"><div class="empty-ic">' + icon("calendar", "lg") + "</div>" +
+        "<h2>No challenge yet</h2>" +
+        '<p class="muted" style="margin:10px auto 22px;max-width:420px">Once you are in a challenge, every day lands on this calendar. Green means everyone posted.</p>' +
+        '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
+        '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
+        '<button class="btn big" data-join>Join with code</button></div></div></div>';
+      wireCreateJoin(view);
+      return;
+    }
+    var chosen = pickPrimary(summaries);
+    return loadHistory(chosen.id);
+  }).catch(function (err) { if (currentRoute().name === "history") errorView(err, viewHistory); });
+}
+function loadHistory(challengeId) {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  return Promise.all([
+    api("/api/challenges/" + encodeURIComponent(challengeId)),
+    api("/api/challenges/" + encodeURIComponent(challengeId) + "/history")
+  ]).then(function (results) {
+    if (currentRoute().name !== "history") return;
+    historyState.challengeId = challengeId;
+    historyState.full = results[0];
+    historyState.data = results[1];
+    var today = results[0].today || new Date().toISOString().slice(0, 10);
+    historyState.month = today.slice(0, 7);
+    drawHistory();
+  }).catch(function (err) { if (currentRoute().name === "history") errorView(err, viewHistory); });
+}
+function drawHistory() {
+  var view = document.getElementById("view");
+  var c = historyState.full;
+  var data = historyState.data;
+  var byDate = {};
+  (data.days || []).forEach(function (d) { byDate[d.date] = d; });
+  var today = c.today || new Date().toISOString().slice(0, 10);
+  var selector = "";
+  if (summaries && summaries.length > 1) {
+    selector = '<div><label class="field" for="history-challenge">Challenge</label>' +
+      '<select class="input" id="history-challenge">' + summaries.map(function (s) {
+        return '<option value="' + esc(s.id) + '"' + (s.id === c.id ? " selected" : "") + ">" + esc(s.name) + "</option>";
+      }).join("") + "</select></div>";
+  }
+  var daysPosted = 0;
+  (data.days || []).forEach(function (d) {
+    if ((d.members || []).some(function (m) { return m.proof && me.user && m.userId === me.user.id; })) daysPosted++;
+  });
+  var monthDate = new Date(historyState.month + "-15T12:00:00Z");
+  var monthName = monthDate.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  var first = new Date(Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth(), 1));
+  var startOffset = (first.getUTCDay() + 6) % 7; // Monday first
+  var daysInMonth = new Date(Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth() + 1, 0)).getUTCDate();
+  var cells = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(function (d) {
+    return '<div class="cal-dow">' + d + "</div>";
+  }).join("");
+  for (var i = 0; i < startOffset; i++) cells += '<div class="cal-cell blank" aria-hidden="true"></div>';
+  for (var day = 1; day <= daysInMonth; day++) {
+    var dateStr = historyState.month + "-" + (day < 10 ? "0" : "") + day;
+    var entry = byDate[dateStr];
+    var cls = "cal-cell";
+    var mark = "";
+    var label = niceDate(dateStr);
+    if (dateStr < c.startDate || dateStr > c.endDate) { cls += " future"; }
+    else if (dateStr > today) { cls += " future"; label += ", upcoming"; }
+    else if (entry) {
+      var posted = (entry.members || []).filter(function (m) { return m.proof; }).length;
+      var total = (entry.members || []).length;
+      if (total && posted === total) { cls += " done"; mark = icon("check"); label += ", everyone posted"; }
+      else if (posted > 0) { cls += " partial"; mark = icon("clock"); label += ", some posted"; }
+      else if (dateStr === today) { label += ", today, nothing posted yet"; }
+      else { cls += " missed"; mark = icon("x"); label += ", missed"; }
+    } else if (dateStr === today) { label += ", today"; }
+    else { cls += " missed"; mark = icon("x"); label += ", missed"; }
+    if (dateStr === today) cls += " today";
+    var tappable = entry && dateStr >= c.startDate && dateStr <= today;
+    cells += tappable
+      ? '<button class="' + cls + '" data-day="' + dateStr + '" aria-label="' + esc(label) + '"><span>' + day + "</span>" + mark + "</button>"
+      : '<div class="' + cls + '" aria-label="' + esc(label) + '"><span>' + day + "</span>" + mark + "</div>";
+  }
+  var startMonth = c.startDate.slice(0, 7);
+  var endMonth = c.endDate.slice(0, 7);
+  var repsTileValue = data.myTotalReps != null ? data.myTotalReps : data.totalReps;
+  var repsTileLabel = data.myTotalReps != null ? "Your total reps" : "Reps posted";
+  view.innerHTML = '<div class="stack"><div><h1>History</h1>' +
+    '<p class="muted" style="margin-top:6px">' + esc(c.name) + ". Tap a day to watch the proof.</p></div>" +
+    selector +
+    '<div class="stat-grid" style="grid-template-columns:repeat(3,1fr)">' +
+    '<div class="stat-tile"><div class="v">' + fmt(repsTileValue) + '</div><div class="t">' + repsTileLabel + "</div></div>" +
+    '<div class="stat-tile"><div class="v">' + flameSvg() + fmt(data.bestStreak != null ? data.bestStreak : c.bestStreak) + '</div><div class="t">Best streak</div></div>' +
+    '<div class="stat-tile"><div class="v">' + fmt(daysPosted) + '</div><div class="t">Days you posted</div></div></div>' +
+    '<section class="card"><div class="cal-head">' +
+    '<button class="icon-btn" id="cal-prev" aria-label="Previous month"' + (historyState.month <= startMonth ? " disabled style=\\"opacity:.35\\"" : "") + ">" + icon("chevL") + "</button>" +
+    "<h2>" + esc(monthName) + "</h2>" +
+    '<button class="icon-btn" id="cal-next" aria-label="Next month"' + (historyState.month >= endMonth ? " disabled style=\\"opacity:.35\\"" : "") + ">" + icon("chevR") + "</button></div>" +
+    '<div class="cal-grid">' + cells + "</div>" +
+    '<div class="cal-legend"><span style="color:var(--good)">' + icon("check") + 'Everyone posted</span>' +
+    '<span style="color:var(--accent-2)">' + icon("clock") + 'Some posted</span>' +
+    '<span style="color:var(--bad)">' + icon("x") + "Missed</span>" +
+    "<span>Ring is today</span></div></section></div>";
+  view.querySelectorAll(".stat-tile svg").forEach(function (s) {
+    if (!s.classList.contains("ic")) { s.style.width = "24px"; s.style.height = "24px"; s.style.fill = "var(--accent)"; }
+  });
+  var sel = document.getElementById("history-challenge");
+  if (sel) sel.onchange = function () { setSelectedChallengeId(sel.value); loadHistory(sel.value); };
+  function shiftMonth(delta) {
+    var d = new Date(historyState.month + "-15T12:00:00Z");
+    d.setUTCMonth(d.getUTCMonth() + delta);
+    historyState.month = d.toISOString().slice(0, 7);
+    drawHistory();
+  }
+  var prev = document.getElementById("cal-prev");
+  var next = document.getElementById("cal-next");
+  if (prev) prev.onclick = function () { shiftMonth(-1); };
+  if (next) next.onclick = function () { shiftMonth(1); };
+  view.querySelectorAll("[data-day]").forEach(function (btn) {
+    btn.onclick = function () { openDaySheet(byDate[btn.getAttribute("data-day")]); };
+  });
+}
+function openDaySheet(day) {
+  if (!day) return;
+  var c = historyState.full;
+  var html = sheetHead("Day " + day.dayNumber + ", " + shortDate(day.date)) +
+    '<p class="muted small" style="margin-bottom:16px">' + fmt(day.reps) + " " + esc(c.exercise || "push-ups") + " owed that day.</p>" +
+    '<div class="stack">' + (day.members || []).map(function (m) {
+      if (!m.proof) {
+        return '<div class="card flat"><div class="row">' + avatarHtml(m, "sm") +
+          '<div class="grow"><strong>' + esc(m.name) + '</strong><div class="small" style="color:var(--bad);font-weight:700">No video that day</div></div></div></div>';
+      }
+      return proofCardHtml({
+        id: m.proof.id, name: m.name, picture: m.picture, isMe: me.user && m.userId === me.user.id,
+        reps: day.reps, note: m.proof.note, kudosCount: m.proof.kudosCount, kudosByMe: m.proof.kudosByMe
+      }, {});
+    }).join("") + "</div>";
+  var sheet = openSheet(html, "Day " + day.dayNumber + " proof");
+  wireProofCards(sheet);
+}
+
+/* ---------- profile ---------- */
+function viewProfile() {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  Promise.all([
+    api("/api/profile"),
+    api("/api/challenges").catch(function () { return { challenges: summaries || [] }; })
+  ]).then(function (results) {
+    if (currentRoute().name !== "profile") return;
+    summaries = results[1].challenges || summaries;
+    drawProfile(results[0]);
+  }).catch(function (err) { if (currentRoute().name === "profile") errorView(err, viewProfile); });
+}
+function drawProfile(p) {
+  var view = document.getElementById("view");
+  var user = p.user || me.user;
+  view.innerHTML = '<div class="stack">' +
+    '<div class="profile-head">' + avatarHtml(user, "lg") +
+    '<div class="name-edit"><h1 style="font-size:26px" id="profile-name">' + esc(user.name) + "</h1>" +
+    '<button class="icon-btn" id="edit-name" aria-label="Edit display name">' + icon("edit", "sm") + "</button></div>" +
+    '<p class="muted">' + esc(user.email || "") + "</p>" +
+    '<div id="name-form-slot" style="width:100%;max-width:420px"></div></div>' +
+    '<div class="stat-grid">' +
+    '<div class="stat-tile"><div class="v">' + fmt(p.totalReps) + '</div><div class="t">Total push-ups</div></div>' +
+    '<div class="stat-tile"><div class="v">' + fmt(p.daysPosted) + '</div><div class="t">Days posted</div></div>' +
+    '<div class="stat-tile"><div class="v">' + flameSvg() + fmt(p.currentStreak) + '</div><div class="t">Current streak</div></div>' +
+    '<div class="stat-tile"><div class="v">' + flameSvg() + fmt(p.bestStreak) + '</div><div class="t">Best streak</div></div></div>' +
+    '<div class="section-head"><h2>Your challenges</h2><span class="muted small" style="font-weight:700">' + fmt(p.challengeCount) + (p.challengeCount === 1 ? " challenge" : " challenges") + "</span></div>" +
+    ((summaries && summaries.length)
+      ? summaries.map(function (s) {
+          return '<a class="challenge-row" href="#/challenge/' + encodeURIComponent(s.id) + '">' +
+            '<span style="color:var(--accent);display:flex">' + flameSvg() + "</span>" +
+            '<span class="grow"><span class="name">' + esc(s.name) + '</span><span class="sub" style="display:block">' + esc(summaryLine(s)) + "</span></span>" +
+            '<span class="chev">' + icon("chevR") + "</span></a>";
+        }).join("")
+      : '<div class="card empty"><p class="muted">No challenges yet.</p>' +
+        '<div class="two-actions" style="max-width:440px;margin:18px auto 0">' +
+        '<button class="btn primary" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
+        '<button class="btn" data-join>Join with code</button></div></div>') +
+    '<div class="card flat" style="padding:8px 20px">' +
+    '<a href="/privacy" class="row" style="padding:14px 0;color:var(--text);font-weight:700">Privacy<span class="grow"></span><span class="chev" style="color:var(--faint)">' + icon("chevR") + "</span></a>" +
+    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v2</span></div></div>' +
+    '<button class="btn block danger" id="sign-out">' + icon("logout", "sm") + "Sign out</button></div>";
+  view.querySelectorAll("svg").forEach(function (s) {
+    if (!s.classList.contains("ic")) { s.style.width = "22px"; s.style.height = "22px"; s.style.fill = "var(--accent)"; }
+  });
+  wireCreateJoin(view);
+  document.getElementById("sign-out").onclick = function () {
+    api("/auth/logout", { method: "POST", json: {} })
+      .catch(function () {})
+      .then(function () { location.href = "/"; });
+  };
+  document.getElementById("edit-name").onclick = function () {
+    var slot = document.getElementById("name-form-slot");
+    slot.innerHTML = '<form id="name-form" class="row" style="margin-top:10px">' +
+      '<input class="input grow" id="name-input" maxlength="60" value="' + esc(user.name) + '" aria-label="Display name">' +
+      '<button type="submit" class="btn primary">Save</button>' +
+      '<button type="button" class="btn" id="name-cancel">Cancel</button></form>' +
+      '<div id="name-error"></div>';
+    var input = document.getElementById("name-input");
+    input.focus();
+    input.select();
+    document.getElementById("name-cancel").onclick = function () { slot.innerHTML = ""; };
+    document.getElementById("name-form").onsubmit = function (e) {
+      e.preventDefault();
+      var name = input.value.trim();
+      if (!name) {
+        document.getElementById("name-error").innerHTML = '<p class="field-err">Your name cannot be empty.</p>';
+        return;
+      }
+      api("/api/profile", { method: "POST", json: { name: name } })
+        .then(function (r) {
+          var newName = (r.user && r.user.name) || name;
+          me.user.name = newName;
+          document.getElementById("profile-name").textContent = newName;
+          slot.innerHTML = "";
+          toast("Name updated");
+          renderShellKeepView();
+        })
+        .catch(function (err) {
+          document.getElementById("name-error").innerHTML = '<p class="field-err">' + esc(err.message) + "</p>";
+        });
+    };
+  };
+}
+function renderShellKeepView() {
+  var viewHtml = document.getElementById("view").innerHTML;
+  renderShell();
+  document.getElementById("view").innerHTML = viewHtml;
+  viewProfile();
+}
+
+/* ---------- challenge detail ---------- */
+function viewChallenge(id) {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  api("/api/challenges/" + encodeURIComponent(id)).then(function (c) {
+    if (currentRoute().name !== "challenge") return;
+    setSelectedChallengeId(c.id);
+    primary = c;
+    updateStreakPill();
+    drawChallenge(c);
+  }).catch(function (err) {
+    if (currentRoute().name === "challenge") errorView(err, function () { viewChallenge(id); });
+  });
+}
+function drawChallenge(c) {
+  var view = document.getElementById("view");
+  var phase = phaseOf(c);
+  var meMember = (c.members || []).filter(function (m) { return m.isMe; })[0];
+  var winner = (c.members || []).filter(function (m) { return m.userId === c.winner; })[0];
+  var html = '<div class="stack">' +
+    '<div><a href="#/home" class="small" style="font-weight:750">' + "Back to home" + "</a>" +
+    '<h1 style="margin-top:8px">' + esc(c.name) + "</h1>" +
+    '<p class="muted" style="margin-top:6px">' + esc(c.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
+    '<p class="faint small" style="margin-top:4px">' + esc(shortDate(c.startDate)) + " to " + esc(shortDate(c.endDate)) +
+    ", " + esc(c.timezone || "Africa/Lagos") + " time. Total owed: " + fmt(c.totalReps) + " " + esc(c.exercise || "push-ups") + " each.</p></div>";
+  if (c.nudgesForMe && c.nudgesForMe.length) {
+    html += c.nudgesForMe.map(function (n) {
+      return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post today's video before midnight.</span></div>";
+    }).join("");
+    api("/api/challenges/" + encodeURIComponent(c.id) + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
+  }
+  html += streakCardHtml(c);
+  html += todayCardHtml(c);
+  if (phase === "finished" || c.winner) {
+    html += '<section class="card winner-card"><div class="trophy">' + icon("trophy") + "</div>" +
+      "<h2 style=\\"font-size:26px\\">" + (winner ? esc(winner.name) + " wins" : "It is over") + "</h2>" +
+      (c.members || []).filter(function (m) { return m.out; }).map(function (m) {
+        return '<p class="muted" style="margin-top:8px">' + esc(m.name) + " missed " + esc(shortDate(m.outDate)) + ". Dinner is owed.</p>";
+      }).join("") +
+      (c.restaurant ? '<p style="margin-top:12px">Restaurant: <strong>' + esc(c.restaurant) + "</strong></p>" : "") +
+      (winner && winner.isMe && !c.restaurant
+        ? '<form id="restaurant-form" class="form-grid" style="text-align:left"><div><label class="field" for="restaurant">Pick the place</label>' +
+          '<div class="row"><input class="input grow" id="restaurant" maxlength="80" placeholder="Restaurant name">' +
+          '<button type="submit" class="btn primary">Save</button></div></div><div id="restaurant-error"></div></form>'
+        : "") +
+      '<button class="btn primary big block" id="rematch" style="margin-top:20px">Start a rematch</button></section>';
+  }
+  html += '<div class="section-head"><h2>Members</h2><a class="small" href="#/history" style="font-weight:700">Full history</a></div>';
+  html += (c.members || []).map(function (m) {
+    var canNudge = !m.isMe && !m.out && phase === "active" && !m.postedToday;
+    var proof = "";
+    if (m.todayProof) {
+      proof = '<div style="margin-top:14px">' + proofCardHtml({
+        id: m.todayProof.id, name: m.name, picture: m.picture, isMe: m.isMe,
+        reps: c.repsToday, note: m.todayProof.note, createdAt: m.todayProof.createdAt,
+        kudosCount: m.todayProof.kudosCount || 0, kudosByMe: m.todayProof.kudosByMe || false
+      }, {}) + "</div>";
+    }
+    return '<div><div class="member-state" style="padding:14px 16px">' + avatarHtml(m) +
+      '<div class="grow" style="min-width:0"><div class="member-name" style="font-weight:800">' + esc(m.name) + (m.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
+      '<div class="faint small">' + fmt(m.repsDone) + " " + esc(c.exercise || "push-ups") + " done, " + fmt(m.daysPosted) + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
+      (canNudge ? '<button class="btn small-btn" data-nudge-member="' + esc(m.userId) + '">' + icon("bell", "sm") + "Nudge</button>" : "") +
+      "</div>" + proof + "</div>";
+  }).join("");
+  html += '<section class="card"><h2>Invite your friend</h2>' +
+    '<p class="muted small" style="margin:8px 0 4px">Send them this link. They sign in with Google or email and they are in.</p>' +
+    '<p class="invite-code-big">' + esc(c.inviteCode) + "</p>" +
+    '<div class="copy-row"><input class="input" readonly value="' + esc(c.inviteUrl) + '" aria-label="Invite link" data-invite-input>' +
+    '<button class="btn" data-copy-invite>' + icon("copy", "sm") + "Copy link</button>" +
+    '<button class="btn" data-copy-code="' + esc(c.inviteCode) + '">Copy code</button></div></section>';
+  html += "</div>";
+  view.innerHTML = html;
+  wireProofCards(view);
+  view.querySelectorAll("[data-copy-invite]").forEach(function (btn) {
+    btn.onclick = function () { copyText(btn.parentElement.querySelector("[data-invite-input]").value, "Invite link copied"); };
+  });
+  view.querySelectorAll("[data-copy-code]").forEach(function (btn) {
+    btn.onclick = function () { copyText(btn.getAttribute("data-copy-code"), "Code copied"); };
+  });
+  view.querySelectorAll("[data-nudge-member]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true;
+      api("/api/challenges/" + encodeURIComponent(c.id) + "/nudge",
+        { method: "POST", json: { toUserId: btn.getAttribute("data-nudge-member") } })
+        .then(function () { btn.innerHTML = icon("check", "sm") + "Nudged"; toast("Nudge sent"); })
+        .catch(function (err) { btn.disabled = false; toast(err.message, true); });
+    };
+  });
+  var restForm = document.getElementById("restaurant-form");
+  if (restForm) restForm.onsubmit = function (e) {
+    e.preventDefault();
+    var value = document.getElementById("restaurant").value.trim();
+    if (!value) return;
+    api("/api/challenges/" + encodeURIComponent(c.id) + "/restaurant", { method: "POST", json: { restaurant: value } })
+      .then(function () { toast("Restaurant saved. Dinner is on them."); viewChallenge(c.id); })
+      .catch(function (err) {
+        document.getElementById("restaurant-error").innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+      });
+  };
+  var rematch = document.getElementById("rematch");
+  if (rematch) rematch.onclick = function () {
+    rematch.disabled = true;
+    rematch.textContent = "Starting rematch...";
+    api("/api/challenges/" + encodeURIComponent(c.id) + "/rematch", { method: "POST", json: {} })
+      .then(function (r) { toast("Rematch created"); location.hash = "#/challenge/" + r.id; })
+      .catch(function (err) { rematch.disabled = false; rematch.textContent = "Start a rematch"; toast(err.message, true); });
+  };
+  if (phase === "active") startCountdown(c.msToMidnight);
+}
+/* ---------- signed out ---------- */
+var authMode = "signin";
 function renderSignedOut(invite) {
-  var inviteNote = "";
+  stopCountdown();
+  var inviteHtml = "";
   if (invite) {
-    inviteNote = '<div class="notice"><strong>' + esc(invite.ownerName) + '</strong> invited you to <strong>' +
-      esc(invite.name) + "</strong>. It starts " + esc(shortDate(invite.startDate)) +
-      ". Sign in and you are in.</div>";
+    inviteHtml = '<div class="invite-banner"><div class="row">' +
+      '<span style="color:var(--accent-2);display:flex">' + icon("users", "lg") + "</span>" +
+      '<div><strong>' + esc(invite.ownerName) + "</strong> invited you to <strong>" + esc(invite.name) + "</strong>." +
+      '<div class="small" style="color:#ffc9a8;margin-top:3px">Starts ' + esc(shortDate(invite.startDate)) + ". Day 1 is " +
+      (invite.startReps || 1) + " " + esc(invite.exercise || "push-ups") + ". Sign in below and you are in.</div></div></div></div>";
   }
   var demo = "";
   if (me.demoAllowed) {
-    demo = '<h2>Just testing?</h2><p class="muted">Demo login is on for this server. Use it to try the app as two people before Google sign-in is set up.</p>' +
-      '<div class="row"><button id="demo-fawaz" class="grow">Continue as Fawaz (demo)</button>' +
-      '<button id="demo-friend" class="grow">Continue as Friend (demo)</button></div>';
+    demo = '<div class="divider">or try the demo</div>' +
+      '<div class="demo-row"><button class="btn" id="demo-fawaz">Continue as Fawaz</button>' +
+      '<button class="btn" id="demo-friend">Continue as Friend</button></div>' +
+      '<p class="faint tiny" style="margin-top:10px;text-align:center">Demo login is on for this server.</p>';
   }
   var google = me.googleConfigured
-    ? '<div id="google-signin" style="margin:16px 0"></div><p class="error-text" id="google-error"></p>'
-    : '<p class="muted">Google sign-in is not set up on this server yet.</p>';
-  app.innerHTML = topbar() +
-    "<h1>One More</h1>" +
-    "<p>You and your best friend. One challenge for 2027.</p>" +
-    "<p>Day 1, January 1: one push-up. Every day after that, one more. " +
-    "Day 365 is 365 push-ups. That is 66,795 push-ups each in one year.</p>" +
-    "<p>Every night you post a video of you doing them. No video, no day. " +
-    "Miss a day and you lose. Loser buys dinner. Winner picks the place.</p>" +
-    inviteNote + google + demo +
-    '<p class="small muted" style="margin-top:32px;border-top:1px solid var(--line);padding-top:16px">' +
-    '<a href="/privacy">Privacy</a></p>';
-  wireTopbar();
+    ? '<div class="google-slot" id="google-signin"></div><div id="google-error"></div><div class="divider">or use email</div>'
+    : "";
+  app.innerHTML =
+    '<div class="landing"><div class="landing-top">' +
+    '<a class="logo" href="/">' + logoMark() + "One More</a>" +
+    '<a href="/privacy" class="muted small" style="font-weight:700">Privacy</a></div>' +
+    inviteHtml +
+    '<div class="landing-grid"><section class="hero">' +
+    '<div class="hero-flame">' + flameSvg() + "</div>" +
+    "<h1>One push-up today.<br>365 on the last day.</h1>" +
+    '<p class="lede">You and your best friend, one challenge for the whole of 2027. Every night you post a video of you doing the day\\'s push-ups. No video, no day.</p>' +
+    '<div class="numbers">' +
+    '<div class="number-tile"><div class="n">Day 1<span>: 1</span></div><div class="t">One push-up on January 1</div></div>' +
+    '<div class="number-tile"><div class="n">+1<span> daily</span></div><div class="t">One more every single day</div></div>' +
+    '<div class="number-tile"><div class="n">66,795</div><div class="t">Total push-ups each in the year</div></div></div>' +
+    '<ul class="how">' +
+    '<li><span class="how-ic">' + icon("users") + "</span><span><strong>Pick your person.</strong> Start a challenge and send your friend the invite link.</span></li>" +
+    '<li><span class="how-ic">' + icon("camera") + "</span><span><strong>Post proof every night.</strong> A short video before midnight, or the day does not count.</span></li>" +
+    '<li><span class="how-ic">' + icon("bell") + "</span><span><strong>Nudge each other.</strong> See who has posted and who is cutting it close.</span></li>" +
+    '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> Loser buys dinner. Winner picks the place.</span></li></ul>" +
+    "</section>" +
+    '<section class="card auth-card" aria-label="Sign in">' +
+    '<h2 id="auth-title">Welcome back</h2>' +
+    '<p class="muted small" id="auth-sub" style="margin-bottom:20px">Sign in to see today\\'s reps and your streak.</p>' +
+    google +
+    '<div class="seg" role="group" aria-label="Sign in or create account" style="margin-bottom:18px">' +
+    '<button type="button" id="tab-signin" aria-pressed="true">Sign in</button>' +
+    '<button type="button" id="tab-create" aria-pressed="false">Create account</button></div>' +
+    '<form id="auth-form" novalidate><div class="form-grid" style="margin-top:0">' +
+    '<div id="name-field" hidden><label class="field" for="auth-name">Your name</label>' +
+    '<input class="input" id="auth-name" autocomplete="name" maxlength="60" placeholder="What your friend calls you">' +
+    '<p class="field-err" id="name-err" hidden></p></div>' +
+    '<div><label class="field" for="auth-email">Email</label>' +
+    '<input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">' +
+    '<p class="field-err" id="email-err" hidden></p></div>' +
+    '<div><label class="field" for="auth-password">Password</label>' +
+    '<div class="pw-wrap"><input class="input" id="auth-password" type="password" autocomplete="current-password" placeholder="Your password">' +
+    '<button type="button" class="pw-toggle" id="pw-toggle" aria-label="Show password">' + icon("eye") + "</button></div>" +
+    '<p class="field-err" id="password-err" hidden></p></div>' +
+    '<div id="auth-error"></div>' +
+    '<button type="submit" class="btn primary big block" id="auth-submit">Sign in</button>' +
+    "</div></form>" +
+    '<p class="muted small" style="margin-top:16px">Forgot your password? Sign in with Google or message Fawaz. We cannot email reset links yet.</p>' +
+    demo +
+    '<p class="faint tiny" style="margin-top:20px;text-align:center">Your videos are only visible to people in your challenge. <a href="/privacy">Privacy</a></p>' +
+    "</section></div></div>";
+  app.querySelector(".hero-flame svg").style.width = "54px";
+  app.querySelector(".hero-flame svg").style.height = "54px";
+  wireAuthForm();
   ["fawaz", "friend"].forEach(function (who) {
     var b = document.getElementById("demo-" + who);
     if (b) b.onclick = function () {
       b.disabled = true;
       api("/auth/demo", { method: "POST", json: { who: who } })
-        .then(function () { location.reload(); })
-        .catch(showError);
+        .then(afterSignIn)
+        .catch(function (err) { b.disabled = false; showAuthError(err.message); });
     };
   });
   initGoogleSignIn();
 }
+function showAuthError(msg) {
+  var box = document.getElementById("auth-error");
+  if (box) box.innerHTML = '<p class="form-err">' + esc(msg) + "</p>";
+}
+function setAuthMode(mode) {
+  authMode = mode;
+  var create = mode === "create";
+  document.getElementById("tab-signin").setAttribute("aria-pressed", create ? "false" : "true");
+  document.getElementById("tab-create").setAttribute("aria-pressed", create ? "true" : "false");
+  document.getElementById("name-field").hidden = !create;
+  document.getElementById("auth-title").textContent = create ? "Create your account" : "Welcome back";
+  document.getElementById("auth-sub").textContent = create
+    ? "One account, then start or join a challenge."
+    : "Sign in to see today's reps and your streak.";
+  document.getElementById("auth-submit").textContent = create ? "Create account" : "Sign in";
+  document.getElementById("auth-password").setAttribute("autocomplete", create ? "new-password" : "current-password");
+  document.getElementById("auth-password").placeholder = create ? "At least 8 characters" : "Your password";
+  document.getElementById("auth-error").innerHTML = "";
+}
+function fieldError(id, msg) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = msg || "";
+  el.hidden = !msg;
+}
+function wireAuthForm() {
+  document.getElementById("tab-signin").onclick = function () { setAuthMode("signin"); };
+  document.getElementById("tab-create").onclick = function () { setAuthMode("create"); };
+  var pw = document.getElementById("auth-password");
+  var toggle = document.getElementById("pw-toggle");
+  toggle.onclick = function () {
+    var show = pw.type === "password";
+    pw.type = show ? "text" : "password";
+    toggle.innerHTML = icon(show ? "eyeOff" : "eye");
+    toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    pw.focus();
+  };
+  document.getElementById("auth-form").onsubmit = function (e) {
+    e.preventDefault();
+    var name = document.getElementById("auth-name").value.trim();
+    var email = document.getElementById("auth-email").value.trim();
+    var password = pw.value;
+    var ok = true;
+    fieldError("name-err", "");
+    fieldError("email-err", "");
+    fieldError("password-err", "");
+    document.getElementById("auth-error").innerHTML = "";
+    if (authMode === "create" && !name) { fieldError("name-err", "Tell us your name so your friend knows it is you."); ok = false; }
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { fieldError("email-err", "That email does not look right."); ok = false; }
+    if (!password) { fieldError("password-err", "Type your password."); ok = false; }
+    else if (authMode === "create" && password.length < 8) { fieldError("password-err", "Use at least 8 characters."); ok = false; }
+    if (!ok) return;
+    var btn = document.getElementById("auth-submit");
+    btn.disabled = true;
+    btn.textContent = authMode === "create" ? "Creating account..." : "Signing in...";
+    var request = authMode === "create"
+      ? api("/auth/register", { method: "POST", json: { name: name, email: email, password: password } })
+      : api("/auth/login", { method: "POST", json: { email: email, password: password } });
+    request.then(afterSignIn).catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = authMode === "create" ? "Create account" : "Sign in";
+      if (err.status === 409) {
+        showAuthError(err.message || "That email already has an account. Sign in instead.");
+        setAuthMode("signin");
+        document.getElementById("auth-email").value = email;
+        showAuthError(err.message || "That email already has an account. Sign in instead.");
+      } else if (err.status === 401) {
+        showAuthError(err.message || "That email and password do not match an account.");
+      } else if (err.status === 429) {
+        showAuthError(err.message || "Too many tries. Wait a bit and try again.");
+      } else {
+        showAuthError(err.message);
+      }
+    });
+  };
+}
+function afterSignIn() {
+  return api("/api/me").then(function (data) {
+    me = data;
+    if (!me.user) { renderSignedOut(null); return; }
+    var join = pendingJoinCode;
+    pendingJoinCode = null;
+    function enter() {
+      if (location.pathname.indexOf("/join/") === 0) {
+        history.replaceState(null, "", "/#/home");
+      }
+      renderShell();
+      route();
+    }
+    if (join) {
+      return api("/api/challenges/join", { method: "POST", json: { code: join } })
+        .then(function (r) {
+          setSelectedChallengeId(r.id);
+          history.replaceState(null, "", "/#/challenge/" + r.id);
+          renderShell();
+          route();
+          toast("You are in. No video, no day.");
+        })
+        .catch(function (err) {
+          enter();
+          toast(err.message, true);
+        });
+    }
+    enter();
+  });
+}
 
-
-// Official Google button (Google Identity Services). Google hands the
-// browser an ID token, we post it to the server, the server checks it
-// and starts the session. Reload keeps the invite page you came from.
-var googleScriptLoading = false;
+/* Google Identity Services: Google hands the browser an ID token, we
+   post it to the server, the server checks it and starts the session. */
+var googleScriptPending = false;
 function initGoogleSignIn() {
   var holder = document.getElementById("google-signin");
   if (!holder || !me.googleClientId) return;
@@ -292,437 +1800,134 @@ function initGoogleSignIn() {
       auto_select: false,
       cancel_on_tap_outside: true,
       callback: function (response) {
-        var errBox = document.getElementById("google-error");
-        if (errBox) errBox.textContent = "";
         api("/auth/google", { method: "POST", json: { credential: response.credential } })
-          .then(function () { location.reload(); })
-          .catch(function (err) {
-            var box = document.getElementById("google-error");
-            if (box) box.textContent = err.message;
-          });
+          .then(afterSignIn)
+          .catch(function (err) { showAuthError(err.message); });
       }
     });
     google.accounts.id.renderButton(holder, {
       theme: "filled_black",
       size: "large",
       text: "signin_with",
-      shape: "rectangular",
-      width: Math.min(400, holder.clientWidth || 320)
+      shape: "pill",
+      width: Math.min(380, holder.clientWidth || 320)
     });
   }
   if (window.google && google.accounts && google.accounts.id) { render(); return; }
-  if (googleScriptLoading) return;
-  googleScriptLoading = true;
+  if (googleScriptPending) return;
+  googleScriptPending = true;
   var script = document.createElement("script");
   script.src = "https://accounts.google.com/gsi/client";
   script.async = true;
   script.defer = true;
   script.onload = render;
   script.onerror = function () {
-    var box = document.getElementById("google-error");
-    if (box) box.textContent = "Google sign-in could not load. Check your connection and reload.";
+    showAuthError("Google sign-in could not load. Use email below, or check your connection and reload.");
   };
   document.head.appendChild(script);
 }
 
-// ---------- home ----------
-function renderHome() {
-  app.innerHTML = topbar() + "<p class=\\"muted\\">Loading your challenges...</p>";
-  wireTopbar();
-  api("/api/challenges").then(function (data) {
-    var list = "";
-    if (!data.challenges.length) {
-      list = '<div class="notice"><p><strong>No challenge yet.</strong></p>' +
-        "<p class=\\"muted\\">Start one and send your friend the invite link. " +
-        "Or if your friend already started one, join with their code.</p></div>";
-    } else {
-      list = data.challenges.map(function (c) {
-        var line;
-        if (c.phase === "before") line = "Starts " + shortDate(c.startDate) + ". Day 1 is " + c.startReps + " " + c.exercise + ".";
-        else if (c.phase === "finished") line = c.winnerName ? c.winnerName + " won. Dinner is owed." : "Finished.";
-        else line = "Day " + c.dayNumber + " of " + c.durationDays + ". Today: " + c.repsToday + " " + c.exercise + ". " +
-          (c.postedToday ? "Your video is in." : "Your video is not in yet.");
-        return '<a class="challenge-link" href="/c/' + c.id + '"><div class="row"><div class="grow">' +
-          '<div class="name">' + esc(c.name) + "</div>" +
-          '<div class="muted small">' + esc(line) + "</div></div>" +
-          '<div class="flame">' + (c.streak > 0 ? "🔥 " + c.streak : "") + "</div></div></a><hr class=\\"divider\\">";
-      }).join("");
-    }
-    app.innerHTML = topbar() +
-      "<h1>Your challenges</h1>" +
-      '<p class="muted">Signed in as ' + esc(me.user.name) + ".</p>" + list +
-      '<p style="margin-top:24px"><a class="button primary" href="/new" style="display:block;padding:16px">Start a challenge</a></p>' +
-      "<h2>Join with a code</h2>" +
-      '<form id="join-form"><label for="join-code">Invite code from your friend</label>' +
-      '<div class="row"><input type="text" id="join-code" class="grow" autocomplete="off" placeholder="For example K7QX2M">' +
-      '<button type="submit">Join</button></div><p class="error-text" id="join-error"></p></form>';
-    wireTopbar();
-    document.getElementById("join-form").onsubmit = function (e) {
-      e.preventDefault();
-      var code = document.getElementById("join-code").value.trim().toUpperCase();
-      if (!code) return;
-      api("/api/challenges/join", { method: "POST", json: { code: code } })
-        .then(function (r) { location.href = "/c/" + r.id; })
-        .catch(function (err) { document.getElementById("join-error").textContent = err.message; });
-    };
-  }).catch(showError);
-}
-
-// ---------- create ----------
-function renderCreate() {
-  app.innerHTML = topbar() +
-    "<h1>Start a challenge</h1>" +
-    "<p class=\\"muted\\">The defaults are the 2027 push-up challenge. Change anything you want.</p>" +
-    '<form id="create-form">' +
-    '<label for="f-name">Challenge name</label><input type="text" id="f-name" value="One More 2027" required maxlength="80">' +
-    '<label for="f-exercise">Exercise</label><input type="text" id="f-exercise" value="push-ups" required maxlength="40">' +
-    '<label for="f-start">Start date</label><input type="date" id="f-start" value="2027-01-01" required>' +
-    '<label for="f-reps">Reps on day 1</label><input type="number" id="f-reps" value="1" min="1" max="1000" required>' +
-    '<label for="f-increase">Extra reps each day</label><input type="number" id="f-increase" value="1" min="0" max="100" required>' +
-    '<label for="f-stake">What the loser owes</label><input type="text" id="f-stake" value="Loser buys dinner, winner picks the place" maxlength="140">' +
-    '<label for="f-tz">Timezone for the midnight deadline</label>' +
-    '<select id="f-tz"><option>Africa/Lagos</option><option>Africa/Accra</option><option>Europe/London</option><option>America/New_York</option><option>Asia/Dubai</option><option>UTC</option></select>' +
-    '<p class="muted small" id="f-total" style="margin-top:16px"></p>' +
-    '<p class="error-text" id="f-error"></p>' +
-    '<button type="submit" class="primary" style="display:block;width:100%;padding:16px;margin-top:8px">Create challenge</button>' +
-    "</form>";
-  wireTopbar();
-  function updateTotal() {
-    var reps = Number(document.getElementById("f-reps").value) || 0;
-    var inc = Number(document.getElementById("f-increase").value) || 0;
-    var last = reps + 364 * inc;
-    var total = 365 * (reps + last) / 2;
-    document.getElementById("f-total").textContent =
-      "365 days. Day 365 is " + fmt(last) + " reps. Total for the year: " + fmt(total) + " each.";
-  }
-  ["f-reps", "f-increase"].forEach(function (id) {
-    document.getElementById(id).addEventListener("input", updateTotal);
-  });
-  updateTotal();
-  document.getElementById("create-form").onsubmit = function (e) {
-    e.preventDefault();
-    api("/api/challenges", { method: "POST", json: {
-      name: document.getElementById("f-name").value,
-      exercise: document.getElementById("f-exercise").value,
-      startDate: document.getElementById("f-start").value,
-      startReps: Number(document.getElementById("f-reps").value),
-      dailyIncrease: Number(document.getElementById("f-increase").value),
-      stake: document.getElementById("f-stake").value,
-      timezone: document.getElementById("f-tz").value,
-    }}).then(function (r) { location.href = "/c/" + r.id; })
-      .catch(function (err) { document.getElementById("f-error").textContent = err.message; });
-  };
-}
-
-// ---------- join link ----------
+/* ---------- invite link ---------- */
 function renderJoin(code) {
-  app.innerHTML = topbar() + "<p class=\\"muted\\">Checking the invite...</p>";
-  wireTopbar();
+  pendingJoinCode = code;
+  app.innerHTML = '<div class="landing"><div class="landing-top">' +
+    '<a class="logo" href="/">' + logoMark() + "One More</a></div>" +
+    skeletonView("list") + "</div>";
   api("/api/invite/" + encodeURIComponent(code)).then(function (invite) {
     if (!me.user) { renderSignedOut(invite); return; }
-    if (invite.alreadyMember) { location.href = "/c/" + invite.challengeId; return; }
-    app.innerHTML = topbar() +
-      "<h1>" + esc(invite.name) + "</h1>" +
-      "<p>" + esc(invite.ownerName) + " invited you. " + invite.memberCount +
-      (invite.memberCount === 1 ? " person is" : " people are") + " in so far.</p>" +
-      "<p>Starts " + esc(niceDate(invite.startDate)) + ". Day 1 is " + invite.startReps + " " + esc(invite.exercise) +
-      ", then " + invite.dailyIncrease + " more every day for 365 days. Video proof every night. No video, no day.</p>" +
-      "<p class=\\"muted\\">" + esc(invite.stake) + ".</p>" +
-      '<button class="primary" id="join-btn" style="display:block;width:100%;padding:16px">Join this challenge</button>' +
-      '<p class="error-text" id="join-error"></p>';
-    wireTopbar();
-    document.getElementById("join-btn").onclick = function () {
-      api("/api/challenges/join", { method: "POST", json: { code: code } })
-        .then(function (r) { location.href = "/c/" + r.id; })
-        .catch(function (err) { document.getElementById("join-error").textContent = err.message; });
-    };
-  }).catch(showError);
-}
-
-// ---------- challenge ----------
-function memberRow(c, m) {
-  var status;
-  if (m.out) status = '<span class="status-out">Out since ' + esc(shortDate(m.outDate)) + "</span>";
-  else if (c.phase === "before") status = '<span class="status-waiting">Waiting for day 1</span>';
-  else if (m.postedToday) status = '<span class="status-done">Done today</span>';
-  else status = '<span class="status-waiting">Not yet today</span>';
-  var video = "";
-  if (m.todayProof) {
-    video = '<video class="proof" controls preload="metadata" playsinline src="/api/proofs/' + m.todayProof.id + '/video"></video>' +
-      (m.todayProof.note ? '<p class="small" style="margin-top:8px">' + esc(m.todayProof.note) + "</p>" : "");
-  }
-  var nudge = "";
-  if (!m.isMe && !m.out && c.phase === "active" && !m.postedToday) {
-    nudge = '<button data-nudge="' + m.userId + '">Nudge ' + esc(m.name.split(" ")[0]) + "</button>";
-  }
-  return '<div class="member"><div class="row">' + avatarHtml(m) +
-    '<div class="grow"><strong>' + esc(m.name) + (m.isMe ? " (you)" : "") + "</strong><br>" + status +
-    '<div class="muted small">' + fmt(m.repsDone) + " " + esc(c.exercise) + " done so far, " + m.daysPosted + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
-    nudge + "</div>" + video + "</div>";
-}
-
-function renderChallenge(id) {
-  app.innerHTML = topbar() + "<p class=\\"muted\\">Loading...</p>";
-  wireTopbar();
-  Promise.all([
-    api("/api/challenges/" + id),
-    api("/api/challenges/" + id + "/history"),
-  ]).then(function (results) {
-    var c = results[0];
-    var history = results[1];
-    drawChallenge(c, history);
-  }).catch(showError);
-}
-
-function drawChallenge(c, history) {
-  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
-  var html = topbar();
-  html += '<p class="small" style="margin:0"><a href="/">Your challenges</a></p>';
-  html += "<h1>" + esc(c.name) + "</h1>";
-
-  c.nudgesForMe.forEach(function (n) {
-    html += '<div class="notice">' + esc(n.fromName) + " nudged you. Post today's video before midnight.</div>";
-  });
-
-  if (c.phase === "before") {
-    html += "<p>Starts " + esc(niceDate(c.startDate)) + ".</p>" +
-      '<div class="big-number">' + c.startReps + "</div>" +
-      "<p>" + esc(c.exercise) + " on day 1, then " + c.dailyIncrease + " more every day. " +
-      "Day 365 is " + fmt(c.repsOnLastDay) + ". Total: " + fmt(c.totalReps) + " each.</p>" +
-      '<p class="muted">Send your friend the invite link below so they are in before day 1.</p>';
-  } else if (c.phase === "finished" || c.winner) {
-    var winner = c.members.filter(function (m) { return m.userId === c.winner; })[0];
-    var losers = c.members.filter(function (m) { return m.out; });
-    html += '<div class="notice"><p><strong>' +
-      (winner ? esc(winner.name) + " wins." : "It is over.") + "</strong></p>" +
-      losers.map(function (m) {
-        return "<p>" + esc(m.name) + " missed " + esc(shortDate(m.outDate)) + ". Dinner is owed.</p>";
-      }).join("") +
-      "<p class=\\"muted\\">" + esc(c.stake) + ".</p>" +
-      (c.restaurant ? "<p>Restaurant: <strong>" + esc(c.restaurant) + "</strong></p>" : "") +
-      "</div>";
-    if (winner && winner.isMe && !c.restaurant) {
-      html += '<form id="restaurant-form"><label for="restaurant">Pick the place</label>' +
-        '<div class="row"><input type="text" id="restaurant" class="grow" maxlength="80" placeholder="Restaurant name">' +
-        '<button type="submit" class="primary">Save</button></div></form>';
+    if (invite.alreadyMember) {
+      pendingJoinCode = null;
+      history.replaceState(null, "", "/#/challenge/" + invite.challengeId);
+      renderShell();
+      route();
+      return;
     }
-    html += '<p style="margin-top:16px"><button id="rematch" class="primary" style="display:block;width:100%;padding:16px">Start a rematch</button></p>';
-  } else {
-    var flame = c.streak >= 100 ? "💯 " + c.streak : "🔥 " + c.streak;
-    var warning = c.msToMidnight < 4 * 3600 * 1000 && c.members.some(function (m) { return !m.out && !m.postedToday; })
-      ? " ⏳" : "";
-    html += '<p class="muted" style="margin:0">' + esc(niceDate(c.today)) + " in " + esc(c.timezone) + "</p>" +
-      '<div class="big-number">' + c.repsToday + "</div>" +
-      "<p><strong>" + esc(c.exercise) + " today.</strong> Day " + c.dayNumber + " of " + c.durationDays + ".</p>" +
-      '<p class="flame">' + flame + warning + ' <span class="muted small" style="font-weight:400">day streak, everyone posted</span></p>' +
-      '<p class="muted">Video in before midnight. <span id="countdown"></span> left.</p>';
-  }
-
-  html += "<h2>Who has posted</h2>" +
-    c.members.map(function (m) { return memberRow(c, m); }).join('<hr class="divider">') +
-    '<hr class="divider">';
-
-  html += "<h2>Invite your friend</h2>" +
-    '<p class="muted">Send them this link. They sign in with Google and they are in.</p>' +
-    '<p class="invite-code">' + esc(c.inviteCode) + "</p>" +
-    '<div class="row"><input type="text" readonly class="grow" id="invite-link" value="' + esc(c.inviteUrl) + '">' +
-    '<button id="copy-invite">Copy link</button></div>';
-
-  html += "<h2>Past days</h2>" + historyHtml(c, history);
-
-  html += '<p class="muted small" style="margin-top:32px">' + esc(c.stake) +
-    ". Total owed by " + esc(shortDate(c.endDate)) + ": " + fmt(c.totalReps) + " " + esc(c.exercise) + " each.</p>";
-
-  var meMember = c.members.filter(function (m) { return m.isMe; })[0];
-  var canPost = c.phase === "active" && meMember && !meMember.out;
-  if (canPost) {
-    html += '<div class="sticky-action"><div class="inner">' +
-      '<button class="primary" id="record-btn">' +
-      (meMember.postedToday ? "Replace today's video" : "Record today's video") + "</button>" +
-      '<button id="choose-btn">Choose</button></div></div>' +
-      '<input type="file" id="record-input" accept="video/*" capture="environment" hidden>' +
-      '<input type="file" id="choose-input" accept="video/*" hidden>';
-  }
-
-  app.innerHTML = html;
-  wireTopbar();
-
-  if (c.phase === "active") {
-    var deadline = Date.now() + c.msToMidnight;
-    var tick = function () {
-      var el = document.getElementById("countdown");
-      if (!el) return;
-      var ms = Math.max(0, deadline - Date.now());
-      var h = Math.floor(ms / 3600000);
-      var min = Math.floor((ms % 3600000) / 60000);
-      var s = Math.floor((ms % 60000) / 1000);
-      el.textContent = h + "h " + min + "m " + s + "s";
-    };
-    tick();
-    countdownTimer = setInterval(tick, 1000);
-  }
-
-  if (c.nudgesForMe.length) {
-    api("/api/challenges/" + c.id + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
-  }
-
-  app.querySelectorAll("[data-nudge]").forEach(function (btn) {
-    btn.onclick = function () {
+    renderShell();
+    var view = document.getElementById("view");
+    view.innerHTML = '<div class="stack"><div class="card" style="padding:28px 24px">' +
+      '<div class="empty-ic" style="width:64px;height:64px;border-radius:20px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.35);display:flex;align-items:center;justify-content:center;color:var(--accent-2);margin-bottom:18px">' + icon("users", "lg") + "</div>" +
+      "<h1>" + esc(invite.name) + "</h1>" +
+      '<p style="margin-top:12px"><strong>' + esc(invite.ownerName) + "</strong> invited you. " + fmt(invite.memberCount) +
+      (invite.memberCount === 1 ? " person is" : " people are") + " in so far.</p>" +
+      '<p class="muted" style="margin-top:10px">Starts ' + esc(niceDate(invite.startDate)) + ". Day 1 is " + (invite.startReps || 1) + " " +
+      esc(invite.exercise || "push-ups") + ", then " + (invite.dailyIncrease == null ? 1 : invite.dailyIncrease) +
+      " more every day for 365 days. Video proof every night. No video, no day.</p>" +
+      '<p class="muted" style="margin-top:10px">' + esc(invite.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
+      '<div id="join-page-error" style="margin-top:16px"></div>' +
+      '<button class="btn primary big block" id="join-page-btn" style="margin-top:20px">Join this challenge</button>' +
+      '<a class="btn block" href="#/home" style="margin-top:10px">Not now</a></div></div>';
+    document.getElementById("join-page-btn").onclick = function () {
+      var btn = this;
       btn.disabled = true;
-      api("/api/challenges/" + c.id + "/nudge", { method: "POST", json: { toUserId: btn.getAttribute("data-nudge") } })
-        .then(function () { btn.textContent = "Nudged"; })
-        .catch(function (err) { btn.disabled = false; alert(err.message); });
+      btn.textContent = "Joining...";
+      api("/api/challenges/join", { method: "POST", json: { code: code } })
+        .then(function (r) {
+          pendingJoinCode = null;
+          setSelectedChallengeId(r.id);
+          history.replaceState(null, "", "/#/challenge/" + r.id);
+          route();
+          toast("You are in. No video, no day.");
+        })
+        .catch(function (err) {
+          btn.disabled = false;
+          btn.textContent = "Join this challenge";
+          document.getElementById("join-page-error").innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+        });
     };
-  });
-
-  var copyBtn = document.getElementById("copy-invite");
-  if (copyBtn) copyBtn.onclick = function () {
-    var input = document.getElementById("invite-link");
-    input.select();
-    var done = function () { copyBtn.textContent = "Copied"; };
-    if (navigator.clipboard) navigator.clipboard.writeText(input.value).then(done, function () { document.execCommand("copy"); done(); });
-    else { document.execCommand("copy"); done(); }
-  };
-
-  var restForm = document.getElementById("restaurant-form");
-  if (restForm) restForm.onsubmit = function (e) {
-    e.preventDefault();
-    api("/api/challenges/" + c.id + "/restaurant", { method: "POST",
-      json: { restaurant: document.getElementById("restaurant").value } })
-      .then(function () { renderChallenge(c.id); })
-      .catch(function (err) { alert(err.message); });
-  };
-
-  var rematch = document.getElementById("rematch");
-  if (rematch) rematch.onclick = function () {
-    rematch.disabled = true;
-    api("/api/challenges/" + c.id + "/rematch", { method: "POST", json: {} })
-      .then(function (r) { location.href = "/c/" + r.id; })
-      .catch(function (err) { rematch.disabled = false; alert(err.message); });
-  };
-
-  if (canPost) {
-    var recordInput = document.getElementById("record-input");
-    var chooseInput = document.getElementById("choose-input");
-    document.getElementById("record-btn").onclick = function () { recordInput.click(); };
-    document.getElementById("choose-btn").onclick = function () { chooseInput.click(); };
-    [recordInput, chooseInput].forEach(function (input) {
-      input.onchange = function () {
-        if (input.files && input.files[0]) openUploadSheet(c, input.files[0]);
-        input.value = "";
-      };
-    });
-  }
-
-  app.querySelectorAll("details.history-day").forEach(function (d) {
-    d.addEventListener("toggle", function () {
-      if (!d.open) return;
-      d.querySelectorAll("video[data-src]").forEach(function (v) {
-        v.src = v.getAttribute("data-src");
-        v.removeAttribute("data-src");
-      });
-    });
+  }).catch(function (err) {
+    pendingJoinCode = null;
+    if (!me.user) {
+      renderSignedOut(null);
+      showAuthError("That invite link does not work. Ask your friend to send it again.");
+      return;
+    }
+    renderShell();
+    errorView(err, function () { renderJoin(code); });
   });
 }
 
-function historyHtml(c, history) {
-  if (!history.days.length) {
-    return '<p class="muted">Nothing yet. The first day shows up here once the challenge starts.</p>';
-  }
-  return history.days.map(function (day) {
-    var summary = "Day " + day.dayNumber + ", " + shortDate(day.date) + ". " + day.reps + " " + c.exercise + ".";
-    var rows = day.members.map(function (m) {
-      var line;
-      if (m.proof) line = '<span class="status-done">Posted</span>';
-      else if (day.date === c.today) line = '<span class="status-waiting">Not yet</span>';
-      else line = '<span class="status-out">Missed</span>';
-      var video = m.proof
-        ? '<video class="proof" controls preload="none" playsinline data-src="/api/proofs/' + m.proof.id + '/video"></video>' +
-          (m.proof.note ? '<p class="small" style="margin-top:8px">' + esc(m.proof.note) + "</p>" : "")
-        : "";
-      return '<div class="history-member"><strong>' + esc(m.name) + "</strong> " + line + video + "</div>";
-    }).join("");
-    return '<details class="history-day"><summary>' + esc(summary) + "</summary>" + rows + "</details>";
-  }).join("");
-}
-
-// ---------- upload ----------
-function openUploadSheet(c, file) {
-  var maxMb = 20;
-  var tooBig = file.size > maxMb * 1024 * 1024;
-  var url = URL.createObjectURL(file);
-  overlay.innerHTML =
-    '<div class="sheet" role="dialog" aria-modal="true" aria-label="Post today video">' +
-    '<div class="sheet-body">' +
-    "<h2 style=\\"margin-top:0\\">Today: " + c.repsToday + " " + esc(c.exercise) + "</h2>" +
-    '<video class="proof" controls playsinline src="' + url + '"></video>' +
-    (tooBig
-      ? '<p class="error-text" style="margin-top:12px">This video is ' + (file.size / 1048576).toFixed(1) +
-        "MB. The limit is " + maxMb + "MB. Record a shorter one or lower the camera quality and try again.</p>"
-      : '<p class="muted small" style="margin-top:12px">Videos up to ' + maxMb + "MB. This one is " +
-        (file.size / 1048576).toFixed(1) + "MB.</p>") +
-    '<label for="proof-note">Note for your friend (optional)</label>' +
-    '<input type="text" id="proof-note" maxlength="140" placeholder="For example: last ten nearly killed me">' +
-    '<div id="upload-progress" style="margin-top:16px"></div>' +
-    '<p class="error-text" id="upload-error"></p>' +
-    '<div class="row" style="margin-top:16px"><button id="upload-cancel">Cancel</button>' +
-    '<button class="primary grow" id="upload-go" ' + (tooBig ? "disabled" : "") + ">Post video</button></div>" +
-    "</div></div>";
-  document.getElementById("upload-cancel").onclick = closeSheet;
-  document.getElementById("upload-go").onclick = function () {
-    var go = document.getElementById("upload-go");
-    go.disabled = true;
-    go.textContent = "Posting...";
-    var form = new FormData();
-    form.append("video", file);
-    form.append("note", document.getElementById("proof-note").value);
-    var xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/challenges/" + c.id + "/proof");
-    xhr.setRequestHeader("x-csrf-token", csrf());
-    xhr.upload.onprogress = function (e) {
-      if (e.lengthComputable) {
-        document.getElementById("upload-progress").innerHTML =
-          '<progress value="' + e.loaded + '" max="' + e.total + '"></progress>' +
-          '<p class="muted small">Uploading, ' + Math.round(e.loaded / e.total * 100) + "%</p>";
-      }
-    };
-    xhr.onload = function () {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        closeSheet();
-        renderChallenge(c.id);
-      } else {
-        var msg = "Upload failed. Try again.";
-        try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
-        document.getElementById("upload-error").textContent = msg;
-        go.disabled = false;
-        go.textContent = "Post video";
-      }
-    };
-    xhr.onerror = function () {
-      document.getElementById("upload-error").textContent = "Upload failed. Check your connection and try again.";
-      go.disabled = false;
-      go.textContent = "Post video";
-    };
-    xhr.send(form);
-  };
-}
-function closeSheet() { overlay.innerHTML = ""; }
-
-// ---------- router ----------
+/* ---------- router ---------- */
 function route() {
-  var path = location.pathname;
+  if (!me || !me.user) return;
+  stopCountdown();
+  closeSheet();
+  var r = currentRoute();
+  markNav();
+  window.scrollTo(0, 0);
+  if (r.name === "friends") viewFriends();
+  else if (r.name === "record") viewRecord();
+  else if (r.name === "history") viewHistory();
+  else if (r.name === "profile") viewProfile();
+  else if (r.name === "challenge" && r.arg) viewChallenge(r.arg);
+  else viewHome();
+}
+function boot() {
+  app.innerHTML = '<div class="landing"><div class="landing-top">' +
+    '<a class="logo" href="/">' + logoMark() + "One More</a></div>" + skeletonView("list") + "</div>";
   api("/api/me").then(function (data) {
     me = data;
+    var path = location.pathname;
     var joinMatch = path.match(/^\\/join\\/([A-Za-z0-9]+)$/);
     var challengeMatch = path.match(/^\\/c\\/([A-Za-z0-9-]+)$/);
     if (joinMatch) { renderJoin(joinMatch[1].toUpperCase()); return; }
     if (!me.user) { renderSignedOut(null); return; }
-    if (path === "/new") renderCreate();
-    else if (challengeMatch) renderChallenge(challengeMatch[1]);
-    else renderHome();
-  }).catch(showError);
+    if (challengeMatch) history.replaceState(null, "", "/#/challenge/" + challengeMatch[1]);
+    else if (path === "/new") history.replaceState(null, "", "/#/home");
+    else if (!location.hash) history.replaceState(null, "", "/#/home");
+    renderShell();
+    route();
+    refreshChallenges().catch(function () {});
+  }).catch(function () {
+    app.innerHTML = '<div class="landing"><div class="card error-box" style="margin-top:60px">' +
+      "<h2>One More could not reach the server</h2>" +
+      '<p class="muted" style="margin:10px 0 20px">Check your connection and try again.</p>' +
+      '<button class="btn primary" onclick="location.reload()">Try again</button></div></div>';
+  });
 }
-route();
+window.addEventListener("hashchange", function () {
+  if (me && me.user) route();
+});
+boot();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});
 </script>
 </body>
@@ -732,38 +1937,43 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy - One More</title>
 <meta name="description" content="What One More stores, who can see your videos, and how to ask for your data to be deleted.">
-<meta name="theme-color" content="#101013">
+<meta name="theme-color" content="#171210">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
-  body { background:#101013; color:#f4f1ea; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; font-size:16px; line-height:1.55; margin:0; }
-  main { max-width:560px; margin:0 auto; padding:24px 20px 64px; }
-  h1 { font-size:28px; margin:0 0 8px; }
-  h2 { font-size:19px; margin:28px 0 8px; }
-  p, li { margin:0 0 10px; }
-  .muted { color:#a7a29a; }
-  a { color:#ff6b35; }
-  .wordmark { font-weight:800; font-size:20px; color:#f4f1ea; text-decoration:none; display:inline-block; margin-bottom:20px; }
-  .wordmark span { color:#ff6b35; }
+  body{background:#171210;color:#f8f1e7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;margin:0}
+  main{max-width:640px;margin:0 auto;padding:26px 20px 70px}
+  h1{font-size:32px;margin:0 0 8px;font-weight:850}
+  h2{font-size:19px;margin:30px 0 8px}
+  p,li{margin:0 0 10px}
+  .muted{color:#bda995}
+  a{color:#ff8a4c}
+  .logo{display:inline-flex;align-items:center;gap:9px;font-weight:850;font-size:19px;color:#f8f1e7;text-decoration:none;margin-bottom:30px}
+  .logo-mark{width:34px;height:34px;border-radius:10px;background:#2e241b;border:1px solid #3d3025;display:flex;align-items:center;justify-content:center}
+  .logo-mark svg{width:20px;height:20px;fill:#ff6b2c}
+  .card{background:#241c16;border:1px solid #2f251c;border-radius:20px;padding:22px 24px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 </style>
 </head>
 <body>
 <main>
-<a class="wordmark" href="/">One <span>More</span></a>
+<a class="logo" href="/"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></span>One More</a>
 <h1>Privacy</h1>
 <p class="muted">Last updated 28 December 2026.</p>
-<p>One More is a small challenge app for you and your friend. You sign in with Google, start a challenge together, and post a short video every day as proof you did the day's push-ups. This page says what the app stores and who can see it.</p>
+<p>One More is a small challenge app for you and your friend. You sign in with Google or with an email and password, start a challenge together, and post a short video every day as proof you did the day's push-ups. This page says what the app stores and who can see it.</p>
 
-<h2>What we store</h2>
+<div class="card" style="margin-top:24px">
+<h2 style="margin-top:0">What we store</h2>
 <ul>
-<li>From Google sign-in: your name, email address, and profile photo. We do not get your Google password.</li>
+<li>If you sign in with Google: your name, email address, and profile photo. We do not get your Google password.</li>
+<li>If you create an account with email: your name, email address, and your password stored hashed, never as plain text. The hash cannot be turned back into your password.</li>
 <li>Your challenges: the name, exercise, start date, stake, timezone, and who joined.</li>
 <li>Your daily proof videos, plus any note you write with them.</li>
-<li>Nudges you send or receive inside a challenge.</li>
+<li>Kudos and nudges you send or receive inside a challenge.</li>
 <li>A session cookie so you stay signed in. It is only used for sign-in.</li>
 </ul>
+</div>
 
 <h2>Who can see your videos</h2>
 <p>Only people in the same challenge can watch your proof videos. Someone who is not in the challenge cannot open them, even with a direct link. Your name and profile photo are shown to the other people in your challenge.</p>
@@ -779,6 +1989,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 
 <h2>Questions</h2>
 <p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
+<p class="muted" style="margin-top:34px">One More v2</p>
 </main>
 </body>
 </html>`;

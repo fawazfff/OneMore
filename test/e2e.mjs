@@ -173,4 +173,152 @@ const noCsrf = await fetch(base + `/api/challenges/${challengeId}/nudge`, {
 });
 check("write without session or CSRF refused", noCsrf.status === 401 || noCsrf.status === 403);
 
+// ---- v2: email and password accounts, kudos, feed, friends, profile ----
+// Unique emails each run so the script can run again against the same
+// local database without tripping the duplicate check or rate limit.
+const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+const alice = client();
+const bob = client();
+const carol = client();
+const aliceEmail = `alice-${suffix}@example.com`;
+const bobEmail = `bob-${suffix}@example.com`;
+
+// Validation first, with throwaway emails.
+await alice.json("/api/me");
+r = await alice.json("/auth/register", {
+  method: "POST", json: { name: "Alice", email: `short-${suffix}@example.com`, password: "short" },
+});
+check("short password refused", r.res.status === 400 && /at least 8/.test(r.data.error));
+r = await alice.json("/auth/register", {
+  method: "POST", json: { name: "Alice", email: "not-an-email", password: "long enough password" },
+});
+check("bad email refused", r.res.status === 400);
+r = await alice.json("/auth/register", {
+  method: "POST", json: { name: "  ", email: `noname-${suffix}@example.com`, password: "long enough password" },
+});
+check("empty name refused", r.res.status === 400);
+
+// Register, with a mixed-case email that must be stored lowercased.
+r = await alice.json("/auth/register", {
+  method: "POST", json: { name: "Alice", email: aliceEmail.toUpperCase(), password: "alice password 1" },
+});
+check("register creates account and signs in", r.res.status === 201 && r.data.user.email === aliceEmail, JSON.stringify(r.data));
+r = await alice.json("/api/me");
+check("registered session sticks", r.data.user && r.data.user.name === "Alice");
+
+// Duplicate email is a plain 409.
+await carol.json("/api/me");
+r = await carol.json("/auth/register", {
+  method: "POST", json: { name: "Alice Two", email: aliceEmail, password: "another password 1" },
+});
+check("duplicate email is 409", r.res.status === 409
+  && r.data.error === "An account with that email already exists. Sign in instead.", JSON.stringify(r.data));
+
+// Sign out, wrong password, unknown email, then sign back in.
+r = await alice.json("/auth/logout", { method: "POST" });
+check("sign out", r.res.ok);
+r = await alice.json("/api/me");
+check("signed out after logout", r.data.user === null);
+r = await alice.json("/auth/login", { method: "POST", json: { email: aliceEmail, password: "wrong password" } });
+check("wrong password is generic 401", r.res.status === 401 && r.data.error === "Email or password is wrong.");
+r = await alice.json("/auth/login", { method: "POST", json: { email: `ghost-${suffix}@example.com`, password: "whatever password" } });
+check("unknown email is the same generic 401", r.res.status === 401 && r.data.error === "Email or password is wrong.");
+r = await alice.json("/auth/login", { method: "POST", json: { email: aliceEmail.toUpperCase(), password: "alice password 1" } });
+check("sign in with email and password", r.res.ok && r.data.user.email === aliceEmail);
+
+// Alice creates a challenge, Bob registers and joins by invite.
+r = await alice.json("/api/challenges", {
+  method: "POST",
+  json: {
+    name: "Alice and Bob", exercise: "push-ups", startDate: todayLagos,
+    startReps: 1, dailyIncrease: 1, timezone: "Africa/Lagos",
+  },
+});
+check("alice creates challenge", r.res.status === 201, JSON.stringify(r.data));
+const abId = r.data.id;
+const abInvite = r.data.inviteCode;
+await bob.json("/api/me");
+r = await bob.json("/auth/register", {
+  method: "POST", json: { name: "Bob", email: bobEmail, password: "bob password 1" },
+});
+check("bob registers", r.res.status === 201);
+r = await bob.json("/api/challenges/join", { method: "POST", json: { code: abInvite } });
+check("bob joins by invite", r.res.ok && r.data.id === abId);
+
+// Both post today.
+r = await upload(alice, abId, "alice-take-1", "alice day one");
+check("alice uploads", r.res.status === 201, JSON.stringify(r.data));
+const aliceProofId = r.data.id;
+r = await upload(bob, abId, "bob-take-1", "");
+check("bob uploads", r.res.status === 201);
+const bobProofId = r.data.id;
+
+// Kudos: toggle on, off, on again. Own proof and outsiders refused.
+r = await bob.json(`/api/proofs/${aliceProofId}/kudos`, { method: "POST" });
+check("kudos on", r.res.ok && r.data.kudosCount === 1 && r.data.kudosByMe === true, JSON.stringify(r.data));
+r = await bob.json(`/api/proofs/${aliceProofId}/kudos`, { method: "POST" });
+check("kudos toggles off", r.res.ok && r.data.kudosCount === 0 && r.data.kudosByMe === false);
+r = await bob.json(`/api/proofs/${aliceProofId}/kudos`, { method: "POST" });
+check("kudos back on", r.res.ok && r.data.kudosCount === 1 && r.data.kudosByMe === true);
+r = await alice.json(`/api/proofs/${aliceProofId}/kudos`, { method: "POST" });
+check("own kudos refused", r.res.status === 400, JSON.stringify(r.data));
+r = await carol.json("/auth/register", {
+  method: "POST", json: { name: "Carol", email: `carol-${suffix}@example.com`, password: "carol password 1" },
+});
+check("carol registers", r.res.status === 201);
+r = await carol.json(`/api/proofs/${aliceProofId}/kudos`, { method: "POST" });
+check("non-member kudos is 404", r.res.status === 404);
+
+// Feed carries both proofs with kudos state.
+r = await bob.json("/api/feed");
+const feedAlice = r.data.proofs.find((p) => p.id === aliceProofId);
+check("feed contains alice proof", Boolean(feedAlice)
+  && feedAlice.challengeName === "Alice and Bob" && feedAlice.isMe === false
+  && feedAlice.kudosCount === 1 && feedAlice.kudosByMe === true
+  && feedAlice.dayDate === todayLagos && feedAlice.reps === 1, JSON.stringify(feedAlice));
+const feedBob = r.data.proofs.find((p) => p.id === bobProofId);
+check("feed marks my own proof", Boolean(feedBob) && feedBob.isMe === true && feedBob.kudosByMe === false);
+
+// Challenge state extensions.
+r = await alice.json(`/api/challenges/${abId}`);
+check("week has seven days with one today", r.data.week.length === 7
+  && r.data.week.filter((d) => d.isToday).length === 1
+  && r.data.week.find((d) => d.isToday).complete === true, JSON.stringify(r.data.week));
+check("best streak and complete count", r.data.bestStreak === 1 && r.data.completeDatesCount === 1);
+const aliceRow = r.data.members.find((m) => m.isMe);
+check("member streak and proof time", aliceRow.streak === 1 && Boolean(aliceRow.todayProof.createdAt));
+
+// History extensions.
+r = await alice.json(`/api/challenges/${abId}/history`);
+const histAlice = r.data.days[0].members.find((m) => m.isMe);
+check("history has picture and kudos", "picture" in histAlice
+  && histAlice.proof.kudosCount === 1 && histAlice.proof.kudosByMe === false
+  && Boolean(histAlice.proof.createdAt), JSON.stringify(histAlice));
+check("history totals", r.data.bestStreak === 1 && r.data.totalReps === 2 && r.data.myTotalReps === 1);
+
+// Friends aggregate.
+r = await alice.json("/api/friends");
+const friendBob = r.data.friends.find((f) => f.name === "Bob");
+check("friends lists bob with stats", Boolean(friendBob)
+  && friendBob.postedToday === true && friendBob.daysPosted === 1
+  && friendBob.totalReps === 1 && friendBob.streak === 1
+  && friendBob.challenges.length === 1 && friendBob.challenges[0].id === abId,
+  JSON.stringify(r.data.friends));
+check("friends carries invite info", r.data.challenges.length === 1
+  && r.data.challenges[0].inviteCode === abInvite
+  && r.data.challenges[0].inviteUrl.endsWith(`/join/${abInvite}`)
+  && r.data.challenges[0].memberCount === 2, JSON.stringify(r.data.challenges));
+
+// Profile stats and editing the display name.
+r = await alice.json("/api/profile");
+check("profile stats", r.data.user.name === "Alice" && r.data.totalReps === 1
+  && r.data.daysPosted === 1 && r.data.currentStreak === 1
+  && r.data.bestStreak === 1 && r.data.challengeCount === 1, JSON.stringify(r.data));
+r = await alice.json("/api/profile", { method: "POST", json: { name: "Alice A" } });
+check("edit display name", r.res.ok && r.data.user.name === "Alice A");
+r = await alice.json("/api/profile");
+check("edited name sticks", r.data.user.name === "Alice A");
+r = await alice.json("/api/profile", { method: "POST", json: { name: "   " } });
+check("empty display name refused", r.res.status === 400);
+
 console.log(`\nAll ${passed} e2e checks passed. Challenge: ${base}/c/${challengeId} invite ${inviteCode}`);
