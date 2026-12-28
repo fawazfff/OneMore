@@ -183,3 +183,62 @@ export function evaluateMembers(members, challenge, todayStr) {
 
   return { members: evaluated, winnerId, completeDates };
 }
+
+// ---------- v3: usernames, friendships, custom challenge labels ----------
+
+export const RESERVED_USERNAMES = new Set([
+  "admin", "api", "auth", "home", "friends", "record", "history", "profile",
+  "join", "u", "c", "new", "privacy", "onemore", "one_more", "support", "help",
+]);
+
+// Usernames: 3 to 24 chars, lowercase letters, numbers and underscores,
+// starting with a letter or number. Returns a plain error or null.
+export function validateUsername(value) {
+  const username = String(value || "").trim().toLowerCase();
+  if (!username) return "Pick a username.";
+  if (username.length < 3) return "Usernames need at least 3 characters.";
+  if (username.length > 24) return "Usernames can be 24 characters at most.";
+  if (!/^[a-z0-9][a-z0-9_]*$/.test(username)) {
+    return "Use lowercase letters, numbers and underscores only.";
+  }
+  if (RESERVED_USERNAMES.has(username)) return "That username is taken. Pick another.";
+  return null;
+}
+
+export function normalizeUsername(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+// A sensible first username from a name or email: "Fawaz Ibrahim" becomes
+// "fawaz_ibrahim", "fawaz.tech@gmail.com" becomes "fawaz_tech".
+export function usernameBase(name, email) {
+  const fromName = String(name || "").trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const fromEmail = String(email || "").split("@")[0].toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  let base = fromName.length >= 3 ? fromName : (fromEmail.length > fromName.length ? fromEmail : fromName);
+  if (base.length < 3) base = (base + "_user").slice(0, 24);
+  base = base.slice(0, 24).replace(/_+$/g, "");
+  if (RESERVED_USERNAMES.has(base)) base = (base + "_1").slice(0, 24);
+  return base;
+}
+
+// The one stored row for a friendship, smaller id first.
+export function friendshipPair(a, b) {
+  return a < b ? [a, b] : [b, a];
+}
+
+// "30 minutes of coding", "1 push-ups", "10 pages of reading".
+// When the unit is the activity itself, say it once.
+export function owedLabel(amount, activity, unit) {
+  const act = String(activity || "push-ups").trim() || "push-ups";
+  const un = String(unit || act).trim() || act;
+  if (un.toLowerCase() === act.toLowerCase()) return `${amount} ${un}`;
+  return `${amount} ${un} of ${act}`;
+}
+
+export function unitLabel(activity, unit) {
+  const act = String(activity || "push-ups").trim() || "push-ups";
+  const un = String(unit || act).trim() || act;
+  return un;
+}

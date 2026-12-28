@@ -25,7 +25,7 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 </svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v3";
+const CACHE = "one-more-v4";
 self.addEventListener("install", (e) => { self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
   e.waitUntil(
@@ -148,7 +148,7 @@ export const HTML = `<!DOCTYPE html>
   .btn.danger{color:var(--bad)}
   .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);flex:none}
   .icon-btn:hover{color:var(--text)}
-  .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:13px;font-weight:700;background:var(--surface-2);border:1px solid var(--line);color:var(--muted)}
+  .chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;padding:5px 11px;border-radius:999px;font-size:13px;font-weight:700;background:var(--surface-2);border:1px solid var(--line);color:var(--muted)}
   .chip.done{background:var(--good-soft);border-color:rgba(92,196,111,.4);color:var(--good)}
   .chip.warn{background:var(--accent-soft);border-color:rgba(255,107,44,.4);color:var(--accent-2)}
   label.field{display:block;font-weight:700;font-size:14.5px;margin:0 0 7px}
@@ -357,6 +357,36 @@ export const HTML = `<!DOCTYPE html>
   .winner-card{text-align:center;padding:30px 22px}
   .winner-card .trophy{width:76px;height:76px;border-radius:24px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.4);color:var(--accent-2);display:flex;align-items:center;justify-content:center;margin:0 auto 16px}
   .winner-card .trophy svg{width:38px;height:38px}
+  /* ---------- v3 profile, invite, presets ---------- */
+  .avatar-wrap{position:relative;display:inline-flex;flex:none}
+  .avatar-edit{position:absolute;right:-2px;bottom:-2px;width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;border:3px solid var(--bg);box-shadow:var(--shadow-sm)}
+  .avatar-edit svg{width:16px;height:16px;stroke-width:2.4}
+  .username-line{color:var(--accent-2);font-weight:750}
+  .bio-line{color:var(--muted);max-width:440px;text-align:center}
+  .invite-card{background:linear-gradient(150deg,var(--surface-2),var(--surface) 65%);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:22px}
+  .share-row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:12px}
+  @media(max-width:520px){.share-row{grid-template-columns:1fr 1fr}.share-row .btn:last-child{grid-column:1/-1}}
+  .preset-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}
+  @media(max-width:520px){.preset-grid{grid-template-columns:repeat(2,1fr)}}
+  .preset{display:flex;flex-direction:column;align-items:center;gap:9px;padding:18px 8px;border-radius:18px;background:var(--surface);border:1.5px solid var(--line-soft);color:var(--text);font-weight:750;font-size:14.5px;min-height:96px;justify-content:center}
+  .preset .preset-ic{width:46px;height:46px;border-radius:15px;background:var(--accent-soft);border:1px solid rgba(255,107,44,.3);color:var(--accent-2);display:flex;align-items:center;justify-content:center}
+  .preset .preset-ic svg{width:24px;height:24px}
+  .preset:hover{border-color:var(--accent)}
+  .preset[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+  .step-note{color:var(--faint);font-size:13px;font-weight:750;margin-top:4px}
+  .invite-person{display:flex;flex-direction:column;align-items:center;text-align:center;gap:5px}
+  .invite-stats{display:flex;gap:12px;justify-content:center;margin:16px 0 4px;flex-wrap:wrap}
+  .invite-stat{background:var(--bg-2);border:1px solid var(--line-soft);border-radius:16px;padding:12px 18px;min-width:118px}
+  .invite-stat .v{font-size:24px;font-weight:850;display:flex;align-items:center;justify-content:center;gap:6px}
+  .invite-stat .v svg{width:21px;height:21px;fill:var(--accent);stroke:none}
+  .invite-stat .t{color:var(--muted);font-size:12.5px;font-weight:700;margin-top:2px}
+  .photo-preview{width:112px;height:112px;border-radius:50%;object-fit:cover;border:2px solid var(--line);background:var(--surface-3)}
+  .username-wrap{position:relative}
+  .username-wrap .at{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--faint);font-weight:800}
+  .username-wrap .input{padding-left:34px}
+  .field-ok{color:var(--good);font-size:13.5px;margin-top:6px;font-weight:700}
+  .friend-actions{display:flex;flex-direction:column;gap:8px;flex:none}
+  @media(max-width:520px){.friend-card{align-items:flex-start}.friend-actions .btn{padding:8px 11px}}
 </style>
 </head>
 <body>
@@ -371,6 +401,8 @@ var me = null;                 // /api/me payload
 var summaries = null;          // /api/challenges list
 var primary = null;            // full state of the primary challenge
 var pendingJoinCode = null;    // invite code to join right after sign-in
+var pendingInviteUsername = null; // personal link inviter, friend after sign-in
+var pendingOpponent = null;     // friend preselected in create challenge
 var countdownTimer = null;
 var countdownDeadline = 0;
 var lastFocus = null;
@@ -399,7 +431,17 @@ var ICONS = {
   edit: '<path d="M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5 3.5 20 5 15.5z"/>',
   alert: '<path d="M12 3 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.1"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/>',
-  play: '<path d="M7 4.5v15l13-7.5z"/>'
+  play: '<path d="M7 4.5v15l13-7.5z"/>',
+  share: '<path d="M12 3v13M7.5 7.5 12 3l4.5 4.5"/><path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
+  message: '<path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12z"/>',
+  code: '<path d="M8 7 3 12l5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  dumbbell: '<path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11"/>',
+  study: '<path d="M2.5 9.5 12 4l9.5 5.5L12 15z"/><path d="M6.5 11.8V17c0 1.7 2.5 3 5.5 3s5.5-1.3 5.5-3v-5.2M21.5 9.5V16"/>',
+  run: '<circle cx="15" cy="4.5" r="1.8"/><path d="M12.5 8 9 10.5l1.5 3.5L8 20M12.5 8l3 2 3 .5M12.5 8 11 13l4 2.5 1 5M9 10.5 5.5 12"/>',
+  pen: '<path d="M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5 3.5 20 5 15.5z"/><path d="M14.5 6l3.5 3.5"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4"/>',
+  userPlus: '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.7-3.2 3.2-5 6.5-5 1.7 0 3.2.5 4.4 1.4M18 14v7M14.5 17.5h7"/>'
 };
 function icon(name, cls) {
   return '<svg class="ic ' + (cls || "") + '" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + "</svg>";
@@ -492,6 +534,53 @@ window.__avatarFallback = function (name, cls) {
   return '<span class="avatar avatar-fallback ' + (cls || "") + '" style="background:' + color + '" aria-hidden="true">' + esc(initials || "?") + "</span>";
 };
 function firstName(name) { return String(name || "").trim().split(/\\s+/)[0] || ""; }
+function activityOf(c) { return (c && (c.activity || c.exercise)) || "push-ups"; }
+function unitOf(c) { return (c && (c.unit || c.activity || c.exercise)) || "push-ups"; }
+// "30 minutes of coding", or just "13 push-ups" when unit is the activity.
+function owedText(amount, c) {
+  var act = activityOf(c), un = unitOf(c);
+  if (un.toLowerCase() === act.toLowerCase()) return fmt(amount) + " " + un;
+  return fmt(amount) + " " + un + " of " + act;
+}
+function owedUnitLine(c) {
+  var act = activityOf(c), un = unitOf(c);
+  if (un.toLowerCase() === act.toLowerCase()) return un;
+  return un + " of " + act;
+}
+function myInviteUrl() {
+  return me && me.user && me.user.username ? location.origin + "/u/" + me.user.username : "";
+}
+function shareInvite(url, text) {
+  if (navigator.share) {
+    navigator.share({ title: "One More", text: text, url: url }).catch(function () {});
+  } else {
+    copyText(url, "Invite link copied");
+  }
+}
+function inviteCardHtml() {
+  var url = myInviteUrl();
+  if (!url) return "";
+  var wa = "https://wa.me/?text=" + encodeURIComponent(
+    "I want to challenge you on One More. Pick a challenge with me, post video proof every night, keep the streak alive: " + url);
+  return '<section class="invite-card"><div class="row"><span style="color:var(--accent-2);display:flex">' + icon("userPlus", "lg") + "</span>" +
+    '<div class="grow"><h2>Your invite link</h2>' +
+    '<p class="muted small" style="margin-top:3px">Send this to a friend. They make an account, you become friends, and you can challenge each other.</p></div></div>' +
+    '<div class="copy-row"><input class="input" readonly value="' + esc(url) + '" aria-label="Your invite link" data-my-invite-input></div>' +
+    '<div class="share-row">' +
+    '<button class="btn primary" data-copy-my-invite>' + icon("copy", "sm") + "Copy link</button>" +
+    '<button class="btn" data-share-my-invite>' + icon("share", "sm") + "Share</button>" +
+    '<a class="btn" href="' + esc(wa) + '" target="_blank" rel="noopener">' + icon("message", "sm") + "WhatsApp</a></div></section>";
+}
+function wireInviteCard(root) {
+  (root || document).querySelectorAll("[data-copy-my-invite]").forEach(function (btn) {
+    btn.onclick = function () { copyText(myInviteUrl(), "Your invite link is copied"); };
+  });
+  (root || document).querySelectorAll("[data-share-my-invite]").forEach(function (btn) {
+    btn.onclick = function () {
+      shareInvite(myInviteUrl(), "I want to challenge you on One More. Post video proof every night and keep the streak alive.");
+    };
+  });
+}
 function greetingWord() {
   var h = new Date().getHours();
   if (h < 12) return "Morning";
@@ -533,7 +622,7 @@ function openSheet(html, label) {
   var backdrop = overlay.querySelector("[data-backdrop]");
   backdrop.addEventListener("mousedown", function (e) { if (e.target === backdrop) closeSheet(); });
   document.addEventListener("keydown", sheetKeys);
-  var first = overlay.querySelector("input, select, textarea, button:not([data-close])");
+  var first = overlay.querySelector("input, select, textarea");
   if (first) setTimeout(function () { first.focus(); }, 30);
   overlay.querySelectorAll("[data-close]").forEach(function (b) { b.onclick = closeSheet; });
   return overlay.querySelector(".sheet");
@@ -588,7 +677,7 @@ function proofCardHtml(p, opts) {
     '<div class="proof-head">' + avatarHtml(p) +
     '<div class="grow"><div class="who">' + esc(p.name) + (p.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
     '<div class="meta">' + meta.join(" &middot; ") + "</div></div>" +
-    (p.reps ? '<span class="reps-chip">' + fmt(p.reps) + " reps</span>" : "") + "</div>" +
+    (p.reps ? '<span class="reps-chip">' + esc(owedText(p.reps, p)) + "</span>" : "") + "</div>" +
     '<div class="video-wrap"><video preload="metadata" playsinline src="/api/proofs/' + encodeURIComponent(p.id) + '/video" aria-label="Proof video from ' + esc(p.name) + '"></video>' +
     '<button class="play-overlay" data-play aria-label="Play video from ' + esc(p.name) + '"><span class="play-circle">' + icon("play") + "</span></button></div>" +
     '<div class="proof-foot"><p class="proof-note">' + esc(p.note || "") + "</p>" +
@@ -742,9 +831,9 @@ function phaseOf(c) {
 }
 function summaryLine(c) {
   var phase = phaseOf(c);
-  if (phase === "before") return "Starts " + shortDate(c.startDate) + ". Day 1 is " + (c.startReps || 1) + " " + (c.exercise || "push-ups") + ".";
+  if (phase === "before") return "Starts " + shortDate(c.startDate) + ". Day 1 is " + owedText(c.startReps || 1, c) + ".";
   if (phase === "finished") return c.winnerName ? c.winnerName + " won. Dinner is owed." : "Finished.";
-  return "Day " + c.dayNumber + " of " + (c.durationDays || 365) + ". Today: " + c.repsToday + " " + (c.exercise || "push-ups") + ". " +
+  return "Day " + c.dayNumber + " of " + (c.durationDays || 365) + ". Today: " + owedText(c.repsToday, c) + ". " +
     (c.postedToday ? "Your video is in." : "Your video is not in yet.");
 }
 function weekRowHtml(week) {
@@ -775,7 +864,7 @@ function memberStateHtml(c, m) {
   else badge = '<span class="state-badge"><span class="dot">' + icon("clock") + "</span>Not yet</span>";
   return '<div class="member-state">' + avatarHtml(m, "sm") +
     '<div class="grow" style="min-width:0"><div class="member-name">' + esc(m.name) + (m.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
-    '<div class="faint tiny">' + fmt(m.repsDone) + " " + esc(c.exercise || "push-ups") + " so far, " + fmt(m.daysPosted) + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
+    '<div class="faint tiny">' + esc(owedText(m.repsDone, c)) + " so far, " + fmt(m.daysPosted) + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
     badge + "</div>";
 }
 /* ---------- home ---------- */
@@ -796,7 +885,7 @@ function drawHome(feed) {
   main += '<div class="greeting">' + avatarHtml(me.user) +
     '<div class="grow"><h1>' + greetingWord() + ", " + esc(firstName(me.user.name)) + "</h1>" +
     '<p class="muted small">' + (c && phaseOf(c) === "active"
-      ? "Day " + c.dayNumber + ". " + c.repsToday + " " + esc(c.exercise || "push-ups") + " before midnight."
+      ? "Day " + c.dayNumber + ". " + esc(owedText(c.repsToday, c)) + " before midnight."
       : "Here is where your challenge stands.") + "</p></div></div>";
 
   if (c && c.nudgesForMe && c.nudgesForMe.length) {
@@ -809,7 +898,7 @@ function drawHome(feed) {
   if (!summaries || !summaries.length) {
     main += '<div class="card empty"><div class="empty-ic">' + flameSvg() + "</div>" +
       "<h2>No challenge yet</h2>" +
-      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Start the 2027 push-up challenge and send your friend the invite link. Or join theirs with a code.</p>' +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Push-ups, coding, reading, anything. Start a challenge and send your friend the invite link, or join theirs with a code.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
       '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
       '<button class="btn big" data-join>Join with code</button></div></div>';
@@ -895,8 +984,8 @@ function todayCardHtml(c) {
     return '<section class="today-card stack" style="gap:14px">' + head +
       '<div><p class="muted" style="font-weight:650">Starts ' + esc(niceDate(c.startDate)) + '</p>' +
       '<div class="reps-huge">' + fmt(c.startReps || 1) + "</div>" +
-      "<p><strong>" + esc(c.exercise || "push-ups") + " on day 1</strong>, then " + (c.dailyIncrease == null ? 1 : c.dailyIncrease) +
-      " more every day. Day 365 is " + fmt(c.repsOnLastDay || 365) + ". Total: " + fmt(c.totalReps) + " each.</p></div>" +
+      "<p><strong>" + esc(owedUnitLine(c)) + " on day 1</strong>, then " + (c.dailyIncrease == null ? 1 : c.dailyIncrease) +
+      " more " + esc(unitOf(c)) + " every day. Day " + fmt(c.durationDays || 365) + " is " + esc(owedText(c.repsOnLastDay || 365, c)) + ". Total: " + esc(owedText(c.totalReps, c)) + " each.</p></div>" +
       '<div class="member-states" style="margin:0">' + (c.members || []).map(function (m) { return memberStateHtml(c, m); }).join("") + "</div>" +
       '<p class="muted small">Send your friend the invite link from the challenge page so they are in before day 1.</p></section>';
   }
@@ -917,70 +1006,174 @@ function todayCardHtml(c) {
   return '<section class="today-card">' + head +
     '<div class="today-top" style="margin-top:16px"><div><p class="muted" style="font-weight:650">Today you owe</p>' +
     '<div class="reps-huge">' + fmt(c.repsToday) + "</div>" +
-    '<p style="font-weight:750;font-size:18px">' + esc(c.exercise || "push-ups") + "</p></div>" +
+    '<p style="font-weight:750;font-size:18px">' + esc(owedUnitLine(c)) + "</p></div>" +
     ringHtml(c.dayNumber, c.durationDays) + "</div>" +
     '<p class="countdown">' + icon("clock") + '<span>Video in before midnight. <span class="time" data-countdown></span> left</span></p>' +
     '<div class="member-states">' + (c.members || []).map(function (m) { return memberStateHtml(c, m); }).join("") + "</div>" +
     action + "</section>";
 }
 function wireCreateJoin(root) {
-  root.querySelectorAll("[data-create]").forEach(function (b) { b.onclick = openCreateSheet; });
+  root.querySelectorAll("[data-create]").forEach(function (b) { b.onclick = function () { openCreateSheet(); }; });
   root.querySelectorAll("[data-join]").forEach(function (b) { b.onclick = openJoinSheet; });
 }
 
 /* ---------- create and join sheets ---------- */
-function openCreateSheet() {
+var CHALLENGE_PRESETS = [
+  { id: "pushups", label: "Push-ups", icon: "dumbbell", activity: "push-ups", unit: "push-ups",
+    name: "One More 2027", startReps: 1, dailyIncrease: 1, durationDays: 365, startDate: "2027-01-01" },
+  { id: "coding", label: "Coding", icon: "code", activity: "coding", unit: "minutes",
+    name: "Coding every day", startReps: 30, dailyIncrease: 5, durationDays: 30 },
+  { id: "reading", label: "Reading", icon: "book", activity: "reading", unit: "pages",
+    name: "Reading every day", startReps: 10, dailyIncrease: 1, durationDays: 30 },
+  { id: "gym", label: "Gym", icon: "target", activity: "gym", unit: "minutes",
+    name: "Gym every day", startReps: 30, dailyIncrease: 0, durationDays: 30 },
+  { id: "study", label: "Study", icon: "study", activity: "studying", unit: "minutes",
+    name: "Study every day", startReps: 30, dailyIncrease: 5, durationDays: 30 },
+  { id: "running", label: "Running", icon: "run", activity: "running", unit: "km",
+    name: "Running every day", startReps: 2, dailyIncrease: 0, durationDays: 30 },
+  { id: "writing", label: "Writing", icon: "pen", activity: "writing", unit: "words",
+    name: "Writing every day", startReps: 200, dailyIncrease: 50, durationDays: 30 },
+  { id: "custom", label: "Custom", icon: "plus", activity: "", unit: "",
+    name: "", startReps: 10, dailyIncrease: 0, durationDays: 30 }
+];
+function openCreateSheet(opponent) {
+  if (opponent && opponent.userId) pendingOpponent = opponent;
+  var chosenOpponent = pendingOpponent;
+  pendingOpponent = null;
+  var todayStr = new Date().toLocaleDateString("en-CA");
   var sheet = openSheet(
     sheetHead("Create a challenge") +
-    '<p class="muted small">The defaults are the 2027 push-up challenge. Change anything you want.</p>' +
+    '<div id="create-step-1">' +
+    '<p class="muted small">What is the challenge? Pick one, or make your own. Proof is still a video every night.</p>' +
+    '<p class="step-note">Step 1 of 2</p>' +
+    '<div class="preset-grid">' + CHALLENGE_PRESETS.map(function (preset) {
+      return '<button type="button" class="preset" data-preset="' + preset.id + '" aria-pressed="false">' +
+        '<span class="preset-ic">' + icon(preset.icon) + "</span>" + esc(preset.label) + "</button>";
+    }).join("") + "</div>" +
+    (chosenOpponent
+      ? '<div class="nudge-banner" style="margin-top:16px">' + icon("users") + "<span>Challenging <strong>" +
+        esc(chosenOpponent.name) + "</strong>. They get an invite in the app to accept.</span></div>"
+      : "") +
+    "</div>" +
+    '<div id="create-step-2" hidden>' +
+    '<p class="step-note">Step 2 of 2</p>' +
     '<form id="create-form" class="form-grid" novalidate>' +
-    '<div><label class="field" for="f-name">Challenge name</label><input class="input" id="f-name" value="One More 2027" required maxlength="80"></div>' +
-    '<div class="form-2"><div><label class="field" for="f-exercise">Exercise</label><input class="input" id="f-exercise" value="push-ups" required maxlength="40"></div>' +
-    '<div><label class="field" for="f-start">Start date</label><input class="input" type="date" id="f-start" value="2027-01-01" required></div></div>' +
-    '<div class="form-2"><div><label class="field" for="f-reps">Reps on day 1</label><input class="input" type="number" id="f-reps" value="1" min="1" max="1000" required></div>' +
-    '<div><label class="field" for="f-increase">Extra reps each day</label><input class="input" type="number" id="f-increase" value="1" min="0" max="100" required></div></div>' +
+    '<div><label class="field" for="f-name">Challenge name</label><input class="input" id="f-name" required maxlength="80" placeholder="Give it a name"></div>' +
+    '<div class="form-2"><div><label class="field" for="f-activity">Activity</label>' +
+    '<input class="input" id="f-activity" required maxlength="40" placeholder="coding, push-ups, anything"></div>' +
+    '<div><label class="field" for="f-unit">Unit</label>' +
+    '<input class="input" id="f-unit" required maxlength="30" list="unit-options" placeholder="minutes, pages, reps">' +
+    '<datalist id="unit-options"><option value="push-ups"></option><option value="minutes"></option>' +
+    '<option value="pages"></option><option value="problems"></option><option value="km"></option>' +
+    '<option value="reps"></option><option value="words"></option></datalist></div></div>' +
+    '<div class="form-2"><div><label class="field" for="f-reps">Amount on day 1</label><input class="input" type="number" id="f-reps" min="1" max="100000" required></div>' +
+    '<div><label class="field" for="f-increase">Extra each day</label><input class="input" type="number" id="f-increase" min="0" max="10000" required>' +
+    '<p class="faint tiny" style="margin-top:6px">0 means the same amount every day.</p></div></div>' +
+    '<div class="form-2"><div><label class="field" for="f-start">Start date</label><input class="input" type="date" id="f-start" required></div>' +
+    '<div><label class="field" for="f-days">Number of days</label><input class="input" type="number" id="f-days" min="1" max="365" required></div></div>' +
+    '<div><label class="field" for="f-opponent">Opponent</label>' +
+    '<select class="input" id="f-opponent"><option value="">Invite link only, I will send it myself</option></select>' +
+    '<p class="faint tiny" style="margin-top:6px">Pick a friend and they get an invite in the app to accept.</p></div>' +
     '<div><label class="field" for="f-stake">What the loser owes</label><input class="input" id="f-stake" value="Loser buys dinner, winner picks the place" maxlength="140"></div>' +
     '<div><label class="field" for="f-tz">Timezone for the midnight deadline</label>' +
     '<select class="input" id="f-tz"><option selected>Africa/Lagos</option><option>Africa/Accra</option><option>Europe/London</option><option>America/New_York</option><option>Asia/Dubai</option><option>UTC</option></select></div>' +
     '<p class="muted small" id="f-total"></p><div id="f-error"></div>' +
-    '<button type="submit" class="btn primary big block" id="f-submit">Create challenge</button></form>',
+    '<button type="submit" class="btn primary big block" id="f-submit">Create challenge</button>' +
+    '<button type="button" class="btn block" id="f-back">Back to challenge types</button></form></div>',
     "Create a challenge");
+
+  // Fill the opponent list from real friends.
+  api("/api/friends").then(function (data) {
+    var select = sheet.querySelector("#f-opponent");
+    if (!select) return;
+    (data.friends || []).filter(function (f) { return f.isFriend; }).forEach(function (f) {
+      var option = document.createElement("option");
+      option.value = f.userId;
+      option.textContent = f.name + (f.username ? " (@" + f.username + ")" : "");
+      select.appendChild(option);
+    });
+    if (chosenOpponent) select.value = chosenOpponent.userId;
+  }).catch(function () {});
+
   function updateTotal() {
     var reps = Number(sheet.querySelector("#f-reps").value) || 0;
     var inc = Number(sheet.querySelector("#f-increase").value) || 0;
-    var last = reps + 364 * inc;
+    var days = Math.min(365, Math.max(1, Number(sheet.querySelector("#f-days").value) || 1));
+    var activity = sheet.querySelector("#f-activity").value.trim() || "your activity";
+    var unit = sheet.querySelector("#f-unit").value.trim() || activity;
+    var last = reps + (days - 1) * inc;
+    var total = days * (reps + last) / 2;
     sheet.querySelector("#f-total").textContent =
-      "365 days. Day 365 is " + fmt(last) + " reps. Total for the year: " + fmt(365 * (reps + last) / 2) + " each.";
+      days + (days === 1 ? " day. " : " days. ") + "Day " + days + " is " +
+      owedText(last, { activity: activity, unit: unit }) + ". Total: " +
+      owedText(total, { activity: activity, unit: unit }) + " each.";
   }
-  ["#f-reps", "#f-increase"].forEach(function (sel) {
+  ["#f-reps", "#f-increase", "#f-days", "#f-activity", "#f-unit"].forEach(function (sel) {
     sheet.querySelector(sel).addEventListener("input", updateTotal);
   });
-  updateTotal();
+
+  sheet.querySelectorAll("[data-preset]").forEach(function (btn) {
+    btn.onclick = function () {
+      var preset = CHALLENGE_PRESETS.filter(function (x) { return x.id === btn.getAttribute("data-preset"); })[0];
+      sheet.querySelectorAll("[data-preset]").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
+      btn.setAttribute("aria-pressed", "true");
+      sheet.querySelector("#f-name").value = preset.name;
+      sheet.querySelector("#f-activity").value = preset.activity;
+      sheet.querySelector("#f-unit").value = preset.unit;
+      sheet.querySelector("#f-reps").value = preset.startReps;
+      sheet.querySelector("#f-increase").value = preset.dailyIncrease;
+      sheet.querySelector("#f-days").value = preset.durationDays;
+      sheet.querySelector("#f-start").value = preset.startDate || todayStr;
+      sheet.querySelector("#create-step-1").hidden = true;
+      sheet.querySelector("#create-step-2").hidden = false;
+      updateTotal();
+      var focusTarget = preset.id === "custom"
+        ? sheet.querySelector("#f-activity") : sheet.querySelector("#f-name");
+      setTimeout(function () { focusTarget.focus(); }, 30);
+    };
+  });
+  sheet.querySelector("#f-back").onclick = function () {
+    sheet.querySelector("#create-step-2").hidden = true;
+    sheet.querySelector("#create-step-1").hidden = false;
+  };
+
   sheet.querySelector("#create-form").onsubmit = function (e) {
     e.preventDefault();
     var btn = sheet.querySelector("#f-submit");
     var name = sheet.querySelector("#f-name").value.trim();
-    if (!name) { sheet.querySelector("#f-error").innerHTML = '<p class="form-err">Give the challenge a name.</p>'; return; }
+    var activity = sheet.querySelector("#f-activity").value.trim();
+    var unit = sheet.querySelector("#f-unit").value.trim();
+    var errorBox = sheet.querySelector("#f-error");
+    if (!name) { errorBox.innerHTML = '<p class="form-err">Give the challenge a name.</p>'; return; }
+    if (!activity) { errorBox.innerHTML = '<p class="form-err">Type the activity. Coding, reading, anything.</p>'; return; }
+    if (!unit) { errorBox.innerHTML = '<p class="form-err">Type the unit, like minutes or pages.</p>'; return; }
     btn.disabled = true;
     btn.textContent = "Creating...";
+    var opponentId = sheet.querySelector("#f-opponent").value;
     api("/api/challenges", { method: "POST", json: {
       name: name,
-      exercise: sheet.querySelector("#f-exercise").value.trim() || "push-ups",
+      activity: activity,
+      unit: unit,
+      exercise: activity,
       startDate: sheet.querySelector("#f-start").value,
       startReps: Number(sheet.querySelector("#f-reps").value),
       dailyIncrease: Number(sheet.querySelector("#f-increase").value),
+      durationDays: Number(sheet.querySelector("#f-days").value),
       stake: sheet.querySelector("#f-stake").value.trim(),
-      timezone: sheet.querySelector("#f-tz").value
+      timezone: sheet.querySelector("#f-tz").value,
+      opponentUserId: opponentId || null
     }}).then(function (r) {
       closeSheet();
-      toast("Challenge created. Send your friend the invite link.");
+      toast(r.inviteSentTo
+        ? "Challenge created. " + firstName(r.inviteSentTo.name) + " has an invite to accept."
+        : "Challenge created. Send your friend the invite link.");
       setSelectedChallengeId(r.id);
       location.hash = "#/challenge/" + r.id;
       if (currentRoute().name === "challenge") route();
     }).catch(function (err) {
       btn.disabled = false;
       btn.textContent = "Create challenge";
-      sheet.querySelector("#f-error").innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+      errorBox.innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
     });
   };
 }
@@ -1031,35 +1224,76 @@ function drawFriends(data) {
   var view = document.getElementById("view");
   var friends = data.friends || [];
   var challenges = data.challenges || [];
+  var pending = data.pendingInvites || [];
+  var sent = data.sentInvites || [];
   var html = '<div class="stack"><div><h1>Friends</h1>' +
-    '<p class="muted" style="margin-top:6px">Everyone in your challenges, and whether today\\'s video is in.</p></div>';
+    '<p class="muted" style="margin-top:6px">Your people, their streaks, and whether today\\'s video is in.</p></div>';
+
+  html += inviteCardHtml();
+
+  if (pending.length) {
+    html += '<div class="section-head"><h2>Challenges waiting for you</h2></div>' +
+      pending.map(function (inv) {
+        return '<div class="card"><div class="row">' + avatarHtml({ name: inv.fromName, picture: inv.fromPicture }) +
+          '<div class="grow" style="min-width:0"><div style="font-weight:800">' + esc(inv.fromName) + " challenged you</div>" +
+          '<div class="muted small">' + esc(inv.challengeName) + ". Day 1 is " + esc(owedText(inv.startReps, inv)) +
+          ", then " + inv.dailyIncrease + " more " + esc(unitOf(inv)) + " every day for " + fmt(inv.durationDays) + " days.</div>" +
+          '<div class="muted small">Starts ' + esc(shortDate(inv.startDate)) + ". " + esc(inv.stake || "") + "</div></div></div>" +
+          '<div class="two-actions" style="margin-top:16px">' +
+          '<button class="btn primary" data-accept-invite="' + esc(inv.id) + '">' + icon("check", "sm") + "Accept challenge</button>" +
+          '<button class="btn secondary" data-decline-invite="' + esc(inv.id) + '">Decline</button></div></div>';
+      }).join("");
+  }
+  if (sent.length) {
+    html += sent.map(function (inv) {
+      return '<div class="nudge-banner">' + icon("clock") + "<span>Waiting for <strong>" + esc(inv.toName) +
+        "</strong> to accept <strong>" + esc(inv.challengeName) + "</strong>.</span></div>";
+    }).join("");
+  }
+
   if (!friends.length) {
     html += '<div class="card empty"><div class="empty-ic">' + icon("users", "lg") + "</div>" +
-      "<h2>No friends in yet</h2>" +
-      '<p class="muted" style="margin:10px auto 22px;max-width:420px">This challenge works with one other person. Send them your invite link below and they land straight in your challenge.</p>' +
+      "<h2>No friends yet</h2>" +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Send your invite link above. When they make an account, you become friends here and you can challenge each other.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
       '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
       '<button class="btn big" data-join>Join with code</button></div></div>';
   } else {
-    html += friends.map(function (f) {
-      var shared = (f.challenges || []).map(function (c) { return c.name; }).join(", ");
-      var firstChallenge = (f.challenges || [])[0];
-      var status = f.postedToday
-        ? '<span class="chip done">' + icon("check", "sm") + "Posted today</span>"
-        : '<span class="chip warn">' + icon("clock", "sm") + "Not yet today</span>";
-      return '<div class="card friend-card">' + avatarHtml(f) +
-        '<div class="grow" style="min-width:0"><div class="name">' + esc(f.name) + "</div>" +
-        '<div class="sub">' + fmt(f.daysPosted) + (f.daysPosted === 1 ? " day posted" : " days posted") + ", " + fmt(f.totalReps) + " reps total" +
-        (shared ? "<br>" + esc(shared) : "") + "</div>" +
-        '<div style="margin-top:9px">' + status + "</div></div>" +
-        (firstChallenge
-          ? '<button class="btn small-btn' + (f.postedToday ? " secondary" : " primary") + '" data-nudge="' + esc(f.userId) + '" data-challenge="' + esc(firstChallenge.id) + '">' + icon("bell", "sm") + "Nudge</button>"
-          : "") + "</div>";
-    }).join("");
+    html += '<div class="section-head"><h2>Your friends</h2></div>' +
+      friends.map(function (f) {
+        var shared = (f.challenges || []).map(function (c) { return c.name; }).join(", ");
+        var firstChallenge = (f.challenges || [])[0];
+        var status = f.postedToday
+          ? '<span class="chip done">' + icon("check", "sm") + "Posted today</span>"
+          : '<span class="chip warn">' + icon("clock", "sm") + "Not yet today</span>";
+        var streakChip = f.streak
+          ? '<span class="chip warn">' + flameSvg() + fmt(f.streak) + " day streak</span>" : "";
+        var actions = "";
+        if (f.isFriend) {
+          actions += '<button class="btn primary small-btn" data-challenge-friend="' + esc(f.userId) +
+            '" data-friend-name="' + esc(f.name) + '">' + icon("target", "sm") + "Challenge</button>";
+        } else {
+          actions += '<button class="btn small-btn" data-add-friend="' + esc(f.userId) + '">' +
+            icon("userPlus", "sm") + "Add friend</button>";
+        }
+        if (firstChallenge && !f.postedToday) {
+          actions += '<button class="btn small-btn secondary" data-nudge="' + esc(f.userId) +
+            '" data-challenge="' + esc(firstChallenge.id) + '">' + icon("bell", "sm") + "Nudge</button>";
+        }
+        return '<div class="card friend-card">' + avatarHtml(f) +
+          '<div class="grow" style="min-width:0"><div class="name">' + esc(f.name) + "</div>" +
+          (f.username ? '<div class="username-line small">@' + esc(f.username) + "</div>" : "") +
+          (f.bio ? '<div class="muted small" style="margin-top:2px">' + esc(f.bio) + "</div>" : "") +
+          '<div class="sub">' + fmt(f.daysPosted) + (f.daysPosted === 1 ? " day posted" : " days posted") +
+          (shared ? "<br>" + esc(shared) : "") + "</div>" +
+          '<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">' + status + streakChip + "</div></div>" +
+          '<div class="friend-actions">' + actions + "</div></div>";
+      }).join("");
   }
+
   if (challenges.length) {
-    html += '<div class="section-head"><h2>Add a friend</h2></div>' +
-      '<p class="muted small" style="margin-top:-8px">There is no friend list to search. You add a friend by sending them an invite link or code for a challenge. Once they join, they show up here.</p>' +
+    html += '<div class="section-head"><h2>Challenge invite links</h2></div>' +
+      '<p class="muted small" style="margin-top:-8px">These links put someone straight into that challenge. Your personal link above just makes you friends first.</p>' +
       challenges.map(function (c) {
         return '<div class="card"><div class="row"><div class="grow"><h3>' + esc(c.name) + "</h3>" +
           '<p class="muted small">' + fmt(c.memberCount) + (c.memberCount === 1 ? " person" : " people") + " in so far</p></div>" +
@@ -1071,7 +1305,11 @@ function drawFriends(data) {
   }
   html += "</div>";
   view.innerHTML = html;
+  view.querySelectorAll(".chip svg").forEach(function (svg) {
+    if (!svg.classList.contains("ic")) { svg.style.width = "15px"; svg.style.height = "15px"; svg.style.fill = "var(--accent)"; }
+  });
   wireCreateJoin(view);
+  wireInviteCard(view);
   view.querySelectorAll("[data-copy-invite]").forEach(function (btn) {
     btn.onclick = function () { copyText(btn.parentElement.querySelector("[data-invite-input]").value, "Invite link copied"); };
   });
@@ -1085,6 +1323,45 @@ function drawFriends(data) {
       api("/api/challenges/" + encodeURIComponent(btn.getAttribute("data-challenge")) + "/nudge",
         { method: "POST", json: { toUserId: btn.getAttribute("data-nudge") } })
         .then(function () { btn.innerHTML = icon("check", "sm") + "Nudged"; toast("Nudge sent"); })
+        .catch(function (err) { btn.disabled = false; toast(err.message, true); });
+    };
+  });
+  view.querySelectorAll("[data-challenge-friend]").forEach(function (btn) {
+    btn.onclick = function () {
+      openCreateSheet({ userId: btn.getAttribute("data-challenge-friend"), name: btn.getAttribute("data-friend-name") });
+    };
+  });
+  view.querySelectorAll("[data-add-friend]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true;
+      api("/api/friends/add", { method: "POST", json: { userId: btn.getAttribute("data-add-friend") } })
+        .then(function (r) {
+          toast("You and " + firstName(r.friend.name) + " are friends now.");
+          viewFriends();
+        })
+        .catch(function (err) { btn.disabled = false; toast(err.message, true); });
+    };
+  });
+  view.querySelectorAll("[data-accept-invite]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true;
+      btn.textContent = "Accepting...";
+      api("/api/challenge-invites/" + encodeURIComponent(btn.getAttribute("data-accept-invite")) + "/accept",
+        { method: "POST", json: {} })
+        .then(function (r) {
+          toast("You are in. No video, no day.");
+          setSelectedChallengeId(r.challengeId);
+          location.hash = "#/challenge/" + r.challengeId;
+        })
+        .catch(function (err) { btn.disabled = false; toast(err.message, true); viewFriends(); });
+    };
+  });
+  view.querySelectorAll("[data-decline-invite]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true;
+      api("/api/challenge-invites/" + encodeURIComponent(btn.getAttribute("data-decline-invite")) + "/decline",
+        { method: "POST", json: {} })
+        .then(function () { toast("Invite declined"); viewFriends(); })
         .catch(function (err) { btn.disabled = false; toast(err.message, true); });
     };
   });
@@ -1120,7 +1397,7 @@ function drawRecord() {
   if (!active.length) {
     var c0 = primary;
     var msg = c0 && phaseOf(c0) === "before"
-      ? "Your challenge starts " + niceDate(c0.startDate) + ". Day 1 is " + (c0.startReps || 1) + " " + (c0.exercise || "push-ups") + ". Come back then and post the video here."
+      ? "Your challenge starts " + niceDate(c0.startDate) + ". Day 1 is " + owedText(c0.startReps || 1, c0) + ". Come back then and post the video here."
       : "There is no active challenge to post to right now.";
     view.innerHTML = '<div class="stack"><h1>Record proof</h1>' +
       '<div class="card empty"><div class="empty-ic">' + icon("calendar", "lg") + "</div>" +
@@ -1143,13 +1420,13 @@ function drawRecord() {
     '<div class="camera-area" id="camera-area">' +
     '<div class="cam-ic">' + icon("camera") + "</div>" +
     '<h2 id="record-owed"></h2>' +
-    '<p class="muted" style="margin:8px auto 22px;max-width:400px">Prop the phone up, hit record, do the reps. One take is fine. Nobody is judging the form.</p>' +
+    '<p class="muted" style="margin:8px auto 22px;max-width:400px">Prop the phone up, hit record, do the work. One take is fine. Nobody is judging the form.</p>' +
     '<button class="btn primary big block" id="record-btn" style="max-width:420px;margin:0 auto">' + icon("video") + "Record video</button>" +
     '<button class="btn block" id="choose-btn" style="max-width:420px;margin:10px auto 0">Choose a video instead</button>' +
     '<p class="faint small" style="margin-top:16px">Videos up to 20MB. A short clip at normal quality is usually well under that.</p></div>' +
     '<div id="preview-slot"></div>' +
     '<div><label class="field" for="proof-note">Note for your friend (optional)</label>' +
-    '<input class="input" id="proof-note" maxlength="140" placeholder="For example: last ten nearly killed me"></div>' +
+    '<input class="input" id="proof-note" maxlength="140" placeholder="For example: nearly gave up at the end"></div>' +
     '<div id="upload-slot"></div><div id="record-error"></div>' +
     '<button class="btn primary big block" id="post-btn" disabled>Post today\\'s proof</button>' +
     '<input type="file" id="record-input" accept="video/*" capture="environment" hidden>' +
@@ -1160,7 +1437,7 @@ function drawRecord() {
     document.getElementById("record-sub").textContent =
       current.name + ". Day " + current.dayNumber + " of " + (current.durationDays || 365) + ".";
     document.getElementById("record-owed").textContent =
-      "Today: " + fmt(current.repsToday) + " " + (current.exercise || "push-ups");
+      "Today: " + owedText(current.repsToday, current);
     document.getElementById("record-replace").innerHTML = current.postedToday
       ? '<div class="warn-box">' + icon("alert") + "<span>You already posted today. Posting again replaces today's video.</span></div>"
       : "";
@@ -1344,7 +1621,7 @@ function drawHistory() {
   var startMonth = c.startDate.slice(0, 7);
   var endMonth = c.endDate.slice(0, 7);
   var repsTileValue = data.myTotalReps != null ? data.myTotalReps : data.totalReps;
-  var repsTileLabel = data.myTotalReps != null ? "Your total reps" : "Reps posted";
+  var repsTileLabel = "Your total " + unitOf(c);
   view.innerHTML = '<div class="stack"><div><h1>History</h1>' +
     '<p class="muted" style="margin-top:6px">' + esc(c.name) + ". Tap a day to watch the proof.</p></div>" +
     selector +
@@ -1384,7 +1661,7 @@ function openDaySheet(day) {
   if (!day) return;
   var c = historyState.full;
   var html = sheetHead("Day " + day.dayNumber + ", " + shortDate(day.date)) +
-    '<p class="muted small" style="margin-bottom:16px">' + fmt(day.reps) + " " + esc(c.exercise || "push-ups") + " owed that day.</p>" +
+    '<p class="muted small" style="margin-bottom:16px">' + esc(owedText(day.reps, c)) + " owed that day.</p>" +
     '<div class="stack">' + (day.members || []).map(function (m) {
       if (!m.proof) {
         return '<div class="card flat"><div class="row">' + avatarHtml(m, "sm") +
@@ -1392,6 +1669,7 @@ function openDaySheet(day) {
       }
       return proofCardHtml({
         id: m.proof.id, name: m.name, picture: m.picture, isMe: me.user && m.userId === me.user.id,
+        activity: activityOf(c), unit: unitOf(c),
         reps: day.reps, note: m.proof.note, kudosCount: m.proof.kudosCount, kudosByMe: m.proof.kudosByMe
       }, {});
     }).join("") + "</div>";
@@ -1416,13 +1694,17 @@ function drawProfile(p) {
   var view = document.getElementById("view");
   var user = p.user || me.user;
   view.innerHTML = '<div class="stack">' +
-    '<div class="profile-head">' + avatarHtml(user, "lg") +
-    '<div class="name-edit"><h1 style="font-size:26px" id="profile-name">' + esc(user.name) + "</h1>" +
-    '<button class="icon-btn" id="edit-name" aria-label="Edit display name">' + icon("edit", "sm") + "</button></div>" +
-    '<p class="muted">' + esc(user.email || "") + "</p>" +
-    '<div id="name-form-slot" style="width:100%;max-width:420px"></div></div>' +
+    '<div class="profile-head">' +
+    '<span class="avatar-wrap">' + avatarHtml(user, "lg") +
+    '<button class="avatar-edit" id="edit-photo" aria-label="Change profile photo">' + icon("camera") + "</button></span>" +
+    '<h1 style="font-size:26px;margin-top:8px">' + esc(user.name) + "</h1>" +
+    (user.username ? '<p class="username-line">@' + esc(user.username) + "</p>" : "") +
+    (user.bio ? '<p class="bio-line">' + esc(user.bio) + "</p>" : "") +
+    '<p class="muted small">' + esc(user.email || "") + "</p>" +
+    '<button class="btn" id="edit-profile" style="margin-top:10px">' + icon("edit", "sm") + "Edit profile</button></div>" +
+    inviteCardHtml() +
     '<div class="stat-grid">' +
-    '<div class="stat-tile"><div class="v">' + fmt(p.totalReps) + '</div><div class="t">Total push-ups</div></div>' +
+    '<div class="stat-tile"><div class="v">' + fmt(p.totalReps) + '</div><div class="t">' + esc(p.totalLabel || "Total logged") + "</div></div>" +
     '<div class="stat-tile"><div class="v">' + fmt(p.daysPosted) + '</div><div class="t">Days posted</div></div>' +
     '<div class="stat-tile"><div class="v">' + flameSvg() + fmt(p.currentStreak) + '</div><div class="t">Current streak</div></div>' +
     '<div class="stat-tile"><div class="v">' + flameSvg() + fmt(p.bestStreak) + '</div><div class="t">Best streak</div></div></div>' +
@@ -1440,55 +1722,178 @@ function drawProfile(p) {
         '<button class="btn" data-join>Join with code</button></div></div>') +
     '<div class="card flat" style="padding:8px 20px">' +
     '<a href="/privacy" class="row" style="padding:14px 0;color:var(--text);font-weight:700">Privacy<span class="grow"></span><span class="chev" style="color:var(--faint)">' + icon("chevR") + "</span></a>" +
-    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v2</span></div></div>' +
+    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v3</span></div></div>' +
     '<button class="btn block danger" id="sign-out">' + icon("logout", "sm") + "Sign out</button></div>";
-  view.querySelectorAll("svg").forEach(function (s) {
-    if (!s.classList.contains("ic")) { s.style.width = "22px"; s.style.height = "22px"; s.style.fill = "var(--accent)"; }
+  view.querySelectorAll("svg").forEach(function (svg) {
+    if (!svg.classList.contains("ic")) { svg.style.width = "22px"; svg.style.height = "22px"; svg.style.fill = "var(--accent)"; }
   });
   wireCreateJoin(view);
+  wireInviteCard(view);
   document.getElementById("sign-out").onclick = function () {
     api("/auth/logout", { method: "POST", json: {} })
       .catch(function () {})
       .then(function () { location.href = "/"; });
   };
-  document.getElementById("edit-name").onclick = function () {
-    var slot = document.getElementById("name-form-slot");
-    slot.innerHTML = '<form id="name-form" class="row" style="margin-top:10px">' +
-      '<input class="input grow" id="name-input" maxlength="60" value="' + esc(user.name) + '" aria-label="Display name">' +
-      '<button type="submit" class="btn primary">Save</button>' +
-      '<button type="button" class="btn" id="name-cancel">Cancel</button></form>' +
-      '<div id="name-error"></div>';
-    var input = document.getElementById("name-input");
-    input.focus();
-    input.select();
-    document.getElementById("name-cancel").onclick = function () { slot.innerHTML = ""; };
-    document.getElementById("name-form").onsubmit = function (e) {
-      e.preventDefault();
-      var name = input.value.trim();
-      if (!name) {
-        document.getElementById("name-error").innerHTML = '<p class="field-err">Your name cannot be empty.</p>';
-        return;
-      }
-      api("/api/profile", { method: "POST", json: { name: name } })
-        .then(function (r) {
-          var newName = (r.user && r.user.name) || name;
-          me.user.name = newName;
-          document.getElementById("profile-name").textContent = newName;
-          slot.innerHTML = "";
-          toast("Name updated");
-          renderShellKeepView();
-        })
-        .catch(function (err) {
-          document.getElementById("name-error").innerHTML = '<p class="field-err">' + esc(err.message) + "</p>";
-        });
-    };
+  document.getElementById("edit-profile").onclick = function () { openEditProfileSheet(user); };
+  document.getElementById("edit-photo").onclick = function () { openEditProfileSheet(user, true); };
+}
+
+function openEditProfileSheet(user, focusPhoto) {
+  var sheet = openSheet(
+    sheetHead("Edit profile") +
+    '<div class="invite-person" style="margin:6px 0 4px">' +
+    (user.picture
+      ? '<img class="photo-preview" id="photo-preview" src="' + esc(user.picture) + '" alt="Your profile photo">'
+      : '<span id="photo-preview">' + avatarHtml(user, "lg") + "</span>") +
+    '<div class="row" style="margin-top:14px;flex-wrap:wrap;justify-content:center">' +
+    '<button type="button" class="btn primary small-btn" id="photo-pick">' + icon("camera", "sm") + "Change photo</button>" +
+    (user.hasUploadedPhoto
+      ? '<button type="button" class="btn secondary small-btn" id="photo-remove">Remove photo</button>' : "") +
+    "</div>" +
+    '<p class="faint tiny" style="margin-top:8px">Pick from your gallery or take one. We crop it square and shrink it for you.</p>' +
+    '<div id="photo-error" style="width:100%"></div></div>' +
+    '<form id="profile-form" class="form-grid" novalidate>' +
+    '<div><label class="field" for="p-name">Display name</label>' +
+    '<input class="input" id="p-name" maxlength="60" value="' + esc(user.name) + '"></div>' +
+    '<div><label class="field" for="p-username">Username</label>' +
+    '<div class="username-wrap"><span class="at">@</span>' +
+    '<input class="input" id="p-username" maxlength="24" autocomplete="off" autocapitalize="none" value="' + esc(user.username || "") + '"></div>' +
+    '<p class="faint tiny" style="margin-top:6px">Your invite link is ' + esc(location.origin) + '/u/<span id="p-username-echo">' + esc(user.username || "username") + "</span></p>" +
+    '<p id="username-status"></p></div>' +
+    '<div><label class="field" for="p-bio">Bio</label>' +
+    '<textarea class="input" id="p-bio" maxlength="160" rows="3" placeholder="One line about you. Your friends see this.">' + esc(user.bio || "") + "</textarea></div>" +
+    '<div id="profile-error"></div>' +
+    '<button type="submit" class="btn primary big block" id="profile-save">Save profile</button></form>' +
+    '<input type="file" id="photo-input" accept="image/*" hidden>',
+    "Edit profile");
+
+  var usernameInput = sheet.querySelector("#p-username");
+  var usernameStatus = sheet.querySelector("#username-status");
+  var usernameTimer = null;
+  function checkUsername() {
+    var value = usernameInput.value.trim().toLowerCase();
+    sheet.querySelector("#p-username-echo").textContent = value || "username";
+    if (!value) { usernameStatus.innerHTML = '<p class="field-err">Pick a username.</p>'; return; }
+    if (!/^[a-z0-9][a-z0-9_]*$/.test(value) || value.length < 3 || value.length > 24) {
+      usernameStatus.innerHTML = '<p class="field-err">3 to 24 characters. Lowercase letters, numbers and underscores.</p>';
+      return;
+    }
+    usernameStatus.innerHTML = "";
+    api("/api/username-available?u=" + encodeURIComponent(value)).then(function (r) {
+      if (usernameInput.value.trim().toLowerCase() !== value) return;
+      usernameStatus.innerHTML = r.available
+        ? '<p class="field-ok">' + (r.yours ? "That is your username." : "@" + esc(value) + " is available.") + "</p>"
+        : '<p class="field-err">' + esc(r.error || "That username is taken. Pick another.") + "</p>";
+    }).catch(function () {});
+  }
+  usernameInput.addEventListener("input", function () {
+    usernameInput.value = usernameInput.value.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    clearTimeout(usernameTimer);
+    usernameTimer = setTimeout(checkUsername, 350);
+  });
+
+  var photoInput = sheet.querySelector("#photo-input");
+  sheet.querySelector("#photo-pick").onclick = function () { photoInput.click(); };
+  if (focusPhoto) setTimeout(function () { photoInput.click(); }, 350);
+  photoInput.onchange = function () {
+    var file = photoInput.files && photoInput.files[0];
+    photoInput.value = "";
+    if (!file) return;
+    var errorBox = sheet.querySelector("#photo-error");
+    errorBox.innerHTML = "";
+    resizePhoto(file).then(function (blob) {
+      var previewUrl = URL.createObjectURL(blob);
+      var preview = sheet.querySelector("#photo-preview");
+      preview.outerHTML = '<img class="photo-preview" id="photo-preview" src="' + previewUrl + '" alt="Your new profile photo">';
+      var form = new FormData();
+      form.append("photo", blob, "photo.jpg");
+      return api("/api/profile/avatar", { method: "POST", body: form });
+    }).then(function (r) {
+      me.user = r.user;
+      toast("Photo updated");
+      renderShell();
+      viewProfile();
+      openEditProfileSheet(r.user);
+    }).catch(function (err) {
+      errorBox.innerHTML = '<p class="form-err" style="margin-top:10px">' + esc(err.message) + "</p>";
+    });
+  };
+  var removeBtn = sheet.querySelector("#photo-remove");
+  if (removeBtn) removeBtn.onclick = function () {
+    removeBtn.disabled = true;
+    api("/api/profile/avatar", { method: "DELETE" }).then(function (r) {
+      me.user = r.user;
+      toast("Photo removed");
+      renderShell();
+      viewProfile();
+      openEditProfileSheet(r.user);
+    }).catch(function (err) {
+      removeBtn.disabled = false;
+      sheet.querySelector("#photo-error").innerHTML = '<p class="form-err" style="margin-top:10px">' + esc(err.message) + "</p>";
+    });
+  };
+
+  sheet.querySelector("#profile-form").onsubmit = function (e) {
+    e.preventDefault();
+    var btn = sheet.querySelector("#profile-save");
+    var name = sheet.querySelector("#p-name").value.trim();
+    var username = usernameInput.value.trim().toLowerCase();
+    var bio = sheet.querySelector("#p-bio").value.trim();
+    var errorBox = sheet.querySelector("#profile-error");
+    if (!name) { errorBox.innerHTML = '<p class="form-err">Your name cannot be empty.</p>'; return; }
+    if (!username) { errorBox.innerHTML = '<p class="form-err">Pick a username.</p>'; return; }
+    btn.disabled = true;
+    btn.textContent = "Saving...";
+    api("/api/profile", { method: "POST", json: { name: name, username: username, bio: bio } })
+      .then(function (r) {
+        me.user = Object.assign({}, me.user, r.user);
+        closeSheet();
+        toast("Profile saved");
+        renderShell();
+        viewProfile();
+      })
+      .catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = "Save profile";
+        errorBox.innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+        if (/username/i.test(err.message)) checkUsername();
+      });
   };
 }
-function renderShellKeepView() {
-  var viewHtml = document.getElementById("view").innerHTML;
-  renderShell();
-  document.getElementById("view").innerHTML = viewHtml;
-  viewProfile();
+
+// Centre-crop square and shrink to 512px in the browser, so uploads stay
+// small and the server cap is never a surprise.
+function resizePhoto(file) {
+  return new Promise(function (resolve, reject) {
+    if (file.type.indexOf("image/") !== 0) {
+      reject(new Error("That file is not a photo. Pick an image."));
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var side = Math.min(img.naturalWidth, img.naturalHeight);
+      if (!side) { reject(new Error("That photo could not be read. Pick another.")); return; }
+      var size = Math.min(512, side);
+      var canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      var ctx = canvas.getContext("2d");
+      ctx.drawImage(img,
+        (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side,
+        0, 0, size, size);
+      canvas.toBlob(function (blob) {
+        if (blob) resolve(blob);
+        else reject(new Error("That photo could not be prepared. Pick another."));
+      }, "image/jpeg", 0.85);
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      reject(new Error("That photo could not be read. Pick another."));
+    };
+    img.src = url;
+  });
 }
 
 /* ---------- challenge detail ---------- */
@@ -1515,7 +1920,7 @@ function drawChallenge(c) {
     '<h1 style="margin-top:8px">' + esc(c.name) + "</h1>" +
     '<p class="muted" style="margin-top:6px">' + esc(c.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
     '<p class="faint small" style="margin-top:4px">' + esc(shortDate(c.startDate)) + " to " + esc(shortDate(c.endDate)) +
-    ", " + esc(c.timezone || "Africa/Lagos") + " time. Total owed: " + fmt(c.totalReps) + " " + esc(c.exercise || "push-ups") + " each.</p></div>";
+    ", " + esc(c.timezone || "Africa/Lagos") + " time. Total owed: " + esc(owedText(c.totalReps, c)) + " each.</p></div>";
   if (c.nudgesForMe && c.nudgesForMe.length) {
     html += c.nudgesForMe.map(function (n) {
       return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post today's video before midnight.</span></div>";
@@ -1545,13 +1950,14 @@ function drawChallenge(c) {
     if (m.todayProof) {
       proof = '<div style="margin-top:14px">' + proofCardHtml({
         id: m.todayProof.id, name: m.name, picture: m.picture, isMe: m.isMe,
+        activity: activityOf(c), unit: unitOf(c),
         reps: c.repsToday, note: m.todayProof.note, createdAt: m.todayProof.createdAt,
         kudosCount: m.todayProof.kudosCount || 0, kudosByMe: m.todayProof.kudosByMe || false
       }, {}) + "</div>";
     }
     return '<div><div class="member-state" style="padding:14px 16px">' + avatarHtml(m) +
       '<div class="grow" style="min-width:0"><div class="member-name" style="font-weight:800">' + esc(m.name) + (m.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
-      '<div class="faint small">' + fmt(m.repsDone) + " " + esc(c.exercise || "push-ups") + " done, " + fmt(m.daysPosted) + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
+      '<div class="faint small">' + esc(owedText(m.repsDone, c)) + " done, " + fmt(m.daysPosted) + (m.daysPosted === 1 ? " day posted" : " days posted") + "</div></div>" +
       (canNudge ? '<button class="btn small-btn" data-nudge-member="' + esc(m.userId) + '">' + icon("bell", "sm") + "Nudge</button>" : "") +
       "</div>" + proof + "</div>";
   }).join("");
@@ -1602,7 +2008,7 @@ function drawChallenge(c) {
 }
 /* ---------- signed out ---------- */
 var authMode = "signin";
-function renderSignedOut(invite) {
+function renderSignedOut(invite, userInvite) {
   stopCountdown();
   var inviteHtml = "";
   if (invite) {
@@ -1610,7 +2016,7 @@ function renderSignedOut(invite) {
       '<span style="color:var(--accent-2);display:flex">' + icon("users", "lg") + "</span>" +
       '<div><strong>' + esc(invite.ownerName) + "</strong> invited you to <strong>" + esc(invite.name) + "</strong>." +
       '<div class="small" style="color:#ffc9a8;margin-top:3px">Starts ' + esc(shortDate(invite.startDate)) + ". Day 1 is " +
-      (invite.startReps || 1) + " " + esc(invite.exercise || "push-ups") + ". Sign in below and you are in.</div></div></div></div>";
+      esc(owedText(invite.startReps || 1, invite)) + ". Sign in below and you are in.</div></div></div></div>";
   }
   var demo = "";
   if (me.demoAllowed) {
@@ -1627,23 +2033,26 @@ function renderSignedOut(invite) {
     '<a class="logo" href="/">' + logoMark() + "One More</a>" +
     '<a href="/privacy" class="muted small" style="font-weight:700">Privacy</a></div>' +
     inviteHtml +
-    '<div class="landing-grid"><section class="hero">' +
-    '<div class="hero-flame">' + flameSvg() + "</div>" +
-    "<h1>One push-up today.<br>365 on the last day.</h1>" +
-    '<p class="lede">You and your best friend, one challenge for the whole of 2027. Every night you post a video of you doing the day\\'s push-ups. No video, no day.</p>' +
-    '<div class="numbers">' +
-    '<div class="number-tile"><div class="n">Day 1<span>: 1</span></div><div class="t">One push-up on January 1</div></div>' +
-    '<div class="number-tile"><div class="n">+1<span> daily</span></div><div class="t">One more every single day</div></div>' +
-    '<div class="number-tile"><div class="n">66,795</div><div class="t">Total push-ups each in the year</div></div></div>' +
-    '<ul class="how">' +
-    '<li><span class="how-ic">' + icon("users") + "</span><span><strong>Pick your person.</strong> Start a challenge and send your friend the invite link.</span></li>" +
-    '<li><span class="how-ic">' + icon("camera") + "</span><span><strong>Post proof every night.</strong> A short video before midnight, or the day does not count.</span></li>" +
-    '<li><span class="how-ic">' + icon("bell") + "</span><span><strong>Nudge each other.</strong> See who has posted and who is cutting it close.</span></li>" +
-    '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> Loser buys dinner. Winner picks the place.</span></li></ul>" +
-    "</section>" +
+    '<div class="landing-grid">' + (userInvite ? userInviteHeroHtml(userInvite) : '<section class="hero">' +
+    '<div class="hero-flame">' + flameSvg() + "</div>") +
+    (userInvite ? "" : "<h1>One push-up today.<br>365 on the last day.</h1>" +
+    '<p class="lede">You and your best friend, one challenge for the whole of 2027. Push-ups, coding, reading, anything. Every night you post a video as proof. No video, no day.</p>') +
+    (userInvite ? "" : '<div class="numbers">') +
+    (userInvite ? "" : '<div class="number-tile"><div class="n">Day 1<span>: 1</span></div><div class="t">One push-up on January 1</div></div>') +
+    (userInvite ? "" : '<div class="number-tile"><div class="n">+1<span> daily</span></div><div class="t">One more every single day</div></div>') +
+    (userInvite ? "" : '<div class="number-tile"><div class="n">66,795</div><div class="t">Total push-ups each in the year</div></div></div>') +
+    (userInvite ? "" : '<ul class="how">') +
+    (userInvite ? "" : '<li><span class="how-ic">' + icon("users") + "</span><span><strong>Pick your person.</strong> Start a challenge and send your friend the invite link.</span></li>") +
+    (userInvite ? "" : '<li><span class="how-ic">' + icon("camera") + "</span><span><strong>Post proof every night.</strong> A short video before midnight, or the day does not count.</span></li>") +
+    (userInvite ? "" : '<li><span class="how-ic">' + icon("bell") + "</span><span><strong>Nudge each other.</strong> See who has posted and who is cutting it close.</span></li>") +
+    (userInvite ? "" : '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> Loser buys dinner. Winner picks the place.</span></li></ul>") +
+    (userInvite ? "" : "</section>") +
     '<section class="card auth-card" aria-label="Sign in">' +
-    '<h2 id="auth-title">Welcome back</h2>' +
-    '<p class="muted small" id="auth-sub" style="margin-bottom:20px">Sign in to see today\\'s reps and your streak.</p>' +
+    '<h2 id="auth-title">' + (userInvite ? "Join " + esc(firstName(userInvite.user.name)) + " on One More" : "Welcome back") + "</h2>" +
+    '<p class="muted small" id="auth-sub" style="margin-bottom:20px">' +
+    (userInvite
+      ? "Create an account or sign in. You become friends with " + esc(firstName(userInvite.user.name)) + " straight away."
+      : "Sign in to see today's reps and your streak.") + "</p>" +
     google +
     '<div class="seg" role="group" aria-label="Sign in or create account" style="margin-bottom:18px">' +
     '<button type="button" id="tab-signin" aria-pressed="true">Sign in</button>' +
@@ -1666,14 +2075,17 @@ function renderSignedOut(invite) {
     demo +
     '<p class="faint tiny" style="margin-top:20px;text-align:center">Your videos are only visible to people in your challenge. <a href="/privacy">Privacy</a></p>' +
     "</section></div></div>";
-  app.querySelector(".hero-flame svg").style.width = "54px";
-  app.querySelector(".hero-flame svg").style.height = "54px";
+  var heroFlame = app.querySelector(".hero-flame svg");
+  if (heroFlame) { heroFlame.style.width = "54px"; heroFlame.style.height = "54px"; }
+  app.querySelectorAll(".invite-stat svg").forEach(function (svg) {
+    svg.style.width = "21px"; svg.style.height = "21px"; svg.style.fill = "var(--accent)";
+  });
   wireAuthForm();
   ["fawaz", "friend"].forEach(function (who) {
     var b = document.getElementById("demo-" + who);
     if (b) b.onclick = function () {
       b.disabled = true;
-      api("/auth/demo", { method: "POST", json: { who: who } })
+      api("/auth/demo", { method: "POST", json: { who: who, inviteUsername: pendingInviteUsername } })
         .then(afterSignIn)
         .catch(function (err) { b.disabled = false; showAuthError(err.message); });
     };
@@ -1691,9 +2103,11 @@ function setAuthMode(mode) {
   document.getElementById("tab-create").setAttribute("aria-pressed", create ? "true" : "false");
   document.getElementById("name-field").hidden = !create;
   document.getElementById("auth-title").textContent = create ? "Create your account" : "Welcome back";
-  document.getElementById("auth-sub").textContent = create
-    ? "One account, then start or join a challenge."
-    : "Sign in to see today's reps and your streak.";
+  document.getElementById("auth-sub").textContent = pendingInviteUsername
+    ? "Create an account or sign in. You become friends straight away."
+    : create
+      ? "One account, then start or join a challenge."
+      : "Sign in to see today's reps and your streak.";
   document.getElementById("auth-submit").textContent = create ? "Create account" : "Sign in";
   document.getElementById("auth-password").setAttribute("autocomplete", create ? "new-password" : "current-password");
   document.getElementById("auth-password").placeholder = create ? "At least 8 characters" : "Your password";
@@ -1736,8 +2150,8 @@ function wireAuthForm() {
     btn.disabled = true;
     btn.textContent = authMode === "create" ? "Creating account..." : "Signing in...";
     var request = authMode === "create"
-      ? api("/auth/register", { method: "POST", json: { name: name, email: email, password: password } })
-      : api("/auth/login", { method: "POST", json: { email: email, password: password } });
+      ? api("/auth/register", { method: "POST", json: { name: name, email: email, password: password, inviteUsername: pendingInviteUsername } })
+      : api("/auth/login", { method: "POST", json: { email: email, password: password, inviteUsername: pendingInviteUsername } });
     request.then(afterSignIn).catch(function (err) {
       btn.disabled = false;
       btn.textContent = authMode === "create" ? "Create account" : "Sign in";
@@ -1762,12 +2176,17 @@ function afterSignIn() {
     if (!me.user) { renderSignedOut(null); return; }
     var join = pendingJoinCode;
     pendingJoinCode = null;
+    var invitedBy = pendingInviteUsername;
+    pendingInviteUsername = null;
     function enter() {
-      if (location.pathname.indexOf("/join/") === 0) {
-        history.replaceState(null, "", "/#/home");
+      if (location.pathname.indexOf("/join/") === 0 || location.pathname.indexOf("/u/") === 0) {
+        history.replaceState(null, "", invitedBy ? "/#/friends" : "/#/home");
       }
       renderShell();
       route();
+      if (invitedBy) {
+        toast("You are friends now. Challenge them from the Friends tab.");
+      }
     }
     if (join) {
       return api("/api/challenges/join", { method: "POST", json: { code: join } })
@@ -1800,7 +2219,7 @@ function initGoogleSignIn() {
       auto_select: false,
       cancel_on_tap_outside: true,
       callback: function (response) {
-        api("/auth/google", { method: "POST", json: { credential: response.credential } })
+        api("/auth/google", { method: "POST", json: { credential: response.credential, inviteUsername: pendingInviteUsername } })
           .then(afterSignIn)
           .catch(function (err) { showAuthError(err.message); });
       }
@@ -1827,7 +2246,123 @@ function initGoogleSignIn() {
   document.head.appendChild(script);
 }
 
-/* ---------- invite link ---------- */
+
+/* ---------- personal invite link /u/username ---------- */
+function userInviteHeroHtml(data) {
+  var u = data.user;
+  var first = firstName(u.name);
+  return '<section class="card" style="padding:30px 24px"><div class="invite-person">' +
+    avatarHtml(u, "lg") +
+    '<h1 style="font-size:30px;margin-top:10px">' + esc(first) + " wants to challenge you</h1>" +
+    '<p class="username-line">' + esc(u.name) + " &middot; @" + esc(u.username) + "</p>" +
+    (u.bio ? '<p class="bio-line">' + esc(u.bio) + "</p>" : "") +
+    '<div class="invite-stats">' +
+    '<div class="invite-stat"><div class="v">' + flameSvg() + fmt(data.streak || 0) + '</div><div class="t">Day streak</div></div>' +
+    '<div class="invite-stat"><div class="v">' + fmt(data.challengeCount || 0) + '</div><div class="t">' +
+    (data.challengeCount === 1 ? "Challenge" : "Challenges") + "</div></div></div>" +
+    '<p class="muted" style="max-width:440px;margin-top:12px">One More is a daily challenge with a friend. ' +
+    "Push-ups, coding, reading, anything you two pick. Post a video as proof every night, keep the streak alive, " +
+    "and whoever misses a day loses.</p>" +
+    "</div></section>";
+}
+function renderUserInvite(username) {
+  pendingInviteUsername = username;
+  app.innerHTML = '<div class="landing"><div class="landing-top">' +
+    '<a class="logo" href="/">' + logoMark() + "One More</a></div>" +
+    skeletonView("list") + "</div>";
+  api("/api/users/" + encodeURIComponent(username)).then(function (data) {
+    if (!me.user) {
+      renderSignedOut(null, data);
+      setAuthMode("create");
+      return;
+    }
+    pendingInviteUsername = null;
+    renderShell();
+    drawUserInvite(data);
+  }).catch(function (err) {
+    pendingInviteUsername = null;
+    if (!me.user) {
+      renderSignedOut(null);
+      showAuthError("That invite link does not work. Ask your friend to send it again.");
+      return;
+    }
+    renderShell();
+    errorView(err, function () { renderUserInvite(username); });
+  });
+}
+function drawUserInvite(data) {
+  var view = document.getElementById("view");
+  var u = data.user;
+  var first = firstName(u.name);
+  var actions = "";
+  if (data.isMe) {
+    actions = '<p class="muted" style="text-align:center">This is your own invite link. Send it to a friend.</p>' +
+      '<div style="margin-top:16px">' + inviteCardHtml() + "</div>";
+  } else {
+    actions = '<div class="two-actions" style="max-width:460px;margin:0 auto">' +
+      (data.isFriend
+        ? '<button class="btn" disabled>' + icon("check", "sm") + "Already friends</button>"
+        : '<button class="btn" id="invite-add-friend">' + icon("userPlus", "sm") + "Add friend</button>") +
+      '<button class="btn primary" id="invite-challenge">' + icon("target", "sm") + "Challenge " + esc(first) + "</button></div>";
+  }
+  var open = (data.openChallenges || []).filter(function (c) { return !c.viewerIsMember; });
+  var openHtml = "";
+  if (!data.isMe && open.length) {
+    openHtml = '<div class="section-head"><h2>Join one of ' + esc(first) + "'s challenges</h2></div>" +
+      open.map(function (c) {
+        return '<div class="card"><div class="row"><div class="grow" style="min-width:0">' +
+          '<h3>' + esc(c.name) + "</h3>" +
+          '<p class="muted small" style="margin-top:3px">' +
+          (c.phase === "before"
+            ? "Starts " + esc(shortDate(c.startDate)) + ". Day 1 is " + esc(owedText(c.repsToday, c)) + "."
+            : "Day " + c.dayNumber + " of " + c.durationDays + ". Today: " + esc(owedText(c.repsToday, c)) + ".") +
+          " " + fmt(c.memberCount) + (c.memberCount === 1 ? " person" : " people") + " in.</p></div>" +
+          '<button class="btn primary small-btn" data-join-open="' + esc(c.inviteCode) + '">Join</button></div></div>';
+      }).join("");
+  }
+  view.innerHTML = '<div class="stack">' + userInviteHeroHtml(data) + actions + openHtml +
+    '<p style="text-align:center"><a href="#/friends" class="small" style="font-weight:700">Go to Friends</a></p></div>';
+  view.querySelectorAll(".invite-stat svg").forEach(function (svg) {
+    svg.style.width = "21px"; svg.style.height = "21px"; svg.style.fill = "var(--accent)";
+  });
+  wireInviteCard(view);
+  var addBtn = document.getElementById("invite-add-friend");
+  if (addBtn) addBtn.onclick = function () {
+    addBtn.disabled = true;
+    api("/api/friends/add", { method: "POST", json: { username: u.username } })
+      .then(function () {
+        toast("You and " + first + " are friends now.");
+        renderUserInvite(u.username);
+      })
+      .catch(function (err) { addBtn.disabled = false; toast(err.message, true); });
+  };
+  var challengeBtn = document.getElementById("invite-challenge");
+  if (challengeBtn) challengeBtn.onclick = function () {
+    if (!data.isFriend) {
+      api("/api/friends/add", { method: "POST", json: { username: u.username } })
+        .then(function () { openCreateSheet({ userId: u.id, name: u.name }); })
+        .catch(function (err) { toast(err.message, true); });
+    } else {
+      openCreateSheet({ userId: u.id, name: u.name });
+    }
+  };
+  view.querySelectorAll("[data-join-open]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true;
+      btn.textContent = "Joining...";
+      api("/api/challenges/join", { method: "POST", json: { code: btn.getAttribute("data-join-open") } })
+        .then(function (r) {
+          toast("You are in. No video, no day.");
+          setSelectedChallengeId(r.id);
+          history.replaceState(null, "", "/#/challenge/" + r.id);
+          route();
+        })
+        .catch(function (err) { btn.disabled = false; btn.textContent = "Join"; toast(err.message, true); });
+    };
+  });
+}
+
+/* ---------- challenge invite link ---------- */
 function renderJoin(code) {
   pendingJoinCode = code;
   app.innerHTML = '<div class="landing"><div class="landing-top">' +
@@ -1849,9 +2384,9 @@ function renderJoin(code) {
       "<h1>" + esc(invite.name) + "</h1>" +
       '<p style="margin-top:12px"><strong>' + esc(invite.ownerName) + "</strong> invited you. " + fmt(invite.memberCount) +
       (invite.memberCount === 1 ? " person is" : " people are") + " in so far.</p>" +
-      '<p class="muted" style="margin-top:10px">Starts ' + esc(niceDate(invite.startDate)) + ". Day 1 is " + (invite.startReps || 1) + " " +
-      esc(invite.exercise || "push-ups") + ", then " + (invite.dailyIncrease == null ? 1 : invite.dailyIncrease) +
-      " more every day for 365 days. Video proof every night. No video, no day.</p>" +
+      '<p class="muted" style="margin-top:10px">Starts ' + esc(niceDate(invite.startDate)) + ". Day 1 is " + esc(owedText(invite.startReps || 1, invite)) +
+      ", then " + (invite.dailyIncrease == null ? 1 : invite.dailyIncrease) + " more " + esc(unitOf(invite)) +
+      " every day for " + fmt(invite.durationDays || 365) + " days. Video proof every night. No video, no day.</p>" +
       '<p class="muted" style="margin-top:10px">' + esc(invite.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
       '<div id="join-page-error" style="margin-top:16px"></div>' +
       '<button class="btn primary big block" id="join-page-btn" style="margin-top:20px">Join this challenge</button>' +
@@ -1909,7 +2444,9 @@ function boot() {
     var path = location.pathname;
     var joinMatch = path.match(/^\\/join\\/([A-Za-z0-9]+)$/);
     var challengeMatch = path.match(/^\\/c\\/([A-Za-z0-9-]+)$/);
+    var userMatch = path.match(/^\\/u\\/([A-Za-z0-9_]+)$/);
     if (joinMatch) { renderJoin(joinMatch[1].toUpperCase()); return; }
+    if (userMatch) { renderUserInvite(userMatch[1].toLowerCase()); return; }
     if (!me.user) { renderSignedOut(null); return; }
     if (challengeMatch) history.replaceState(null, "", "/#/challenge/" + challengeMatch[1]);
     else if (path === "/new") history.replaceState(null, "", "/#/home");
@@ -1961,14 +2498,16 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 <a class="logo" href="/"><span class="logo-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg></span>One More</a>
 <h1>Privacy</h1>
 <p class="muted">Last updated 28 December 2026.</p>
-<p>One More is a small challenge app for you and your friend. You sign in with Google or with an email and password, start a challenge together, and post a short video every day as proof you did the day's push-ups. This page says what the app stores and who can see it.</p>
+<p>One More is a small challenge app for you and your friend. You sign in with Google or with an email and password, start a challenge together for push-ups, coding, reading or anything else, and post a short video every day as proof. This page says what the app stores and who can see it.</p>
 
 <div class="card" style="margin-top:24px">
 <h2 style="margin-top:0">What we store</h2>
 <ul>
 <li>If you sign in with Google: your name, email address, and profile photo. We do not get your Google password.</li>
 <li>If you create an account with email: your name, email address, and your password stored hashed, never as plain text. The hash cannot be turned back into your password.</li>
-<li>Your challenges: the name, exercise, start date, stake, timezone, and who joined.</li>
+<li>Your profile: your username, short bio, and profile photo if you upload one. Your username, name, bio and photo are visible to anyone who opens your invite link, because that is how friends find you.</li>
+<li>Your friends list: who you added, and who added you through an invite link.</li>
+<li>Your challenges: the name, activity, unit, start date, stake, timezone, and who joined.</li>
 <li>Your daily proof videos, plus any note you write with them.</li>
 <li>Kudos and nudges you send or receive inside a challenge.</li>
 <li>A session cookie so you stay signed in. It is only used for sign-in.</li>
@@ -1976,7 +2515,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 </div>
 
 <h2>Who can see your videos</h2>
-<p>Only people in the same challenge can watch your proof videos. Someone who is not in the challenge cannot open them, even with a direct link. Your name and profile photo are shown to the other people in your challenge.</p>
+<p>Only people in the same challenge can watch your proof videos. Someone who is not in the challenge cannot open them, even with a direct link. Your name, username, bio and profile photo are shown to your friends, to people in your challenges, and to anyone who opens your personal invite link.</p>
 
 <h2>What we do not do</h2>
 <p>There are no ads. We do not sell your data. We do not use your videos for anything except showing them to your challenge members as proof.</p>
@@ -1989,7 +2528,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 
 <h2>Questions</h2>
 <p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
-<p class="muted" style="margin-top:34px">One More v2</p>
+<p class="muted" style="margin-top:34px">One More v3</p>
 </main>
 </body>
 </html>`;

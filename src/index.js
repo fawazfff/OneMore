@@ -5,6 +5,7 @@ import {
   DURATION_DAYS, addDays, dayNumber, endDate, repsForDay, totalReps,
   dateInTimezone, msUntilMidnight, teamStreak, evaluateMembers,
   bestStreak, personalStreak, weekOf,
+  validateUsername, normalizeUsername, usernameBase, friendshipPair,
 } from "./logic.js";
 import { KvVideoStorage, MAX_VIDEO_BYTES } from "./storage.js";
 import { verifyGoogleIdToken } from "./google-auth.js";
@@ -16,6 +17,8 @@ import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
 
 const SESSION_DAYS = 30;
 const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/3gpp", "video/mpeg"];
+const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // after the browser resizes to about 512px
 
 function json(data, status = 200, extraHeaders = {}) {
   const headers = new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -75,18 +78,84 @@ async function currentUser(env, request) {
   const token = parseCookies(request).om_session;
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.picture, s.expires_at
+    `SELECT u.id, u.email, u.name, u.picture, u.username, u.bio, u.avatar_key, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
   ).bind(await sha256(token + (env.SESSION_SECRET || ""))).first();
   if (!row) return null;
   if (new Date(row.expires_at) < new Date()) return null;
-  return { id: row.id, email: row.email, name: row.name, picture: row.picture };
+  await ensureUsername(env, row);
+  return publicUser(row);
 }
 
 function csrfOk(request) {
   const cookies = parseCookies(request);
   const header = request.headers.get("x-csrf-token");
   return Boolean(cookies.om_csrf && header && cookies.om_csrf === header);
+}
+
+// An uploaded photo wins, then the Google photo, then initials in the UI.
+// The version in the URL is the tail of the KV key, so a new photo gets a
+// new URL and caches never serve the old face.
+function pictureOf(row) {
+  if (!row) return null;
+  if (row.avatar_key) {
+    const version = String(row.avatar_key).split("/").at(-1);
+    return `/avatars/${encodeURIComponent(row.id)}?v=${encodeURIComponent(version)}`;
+  }
+  return row.picture || null;
+}
+
+function publicUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id, email: row.email, name: row.name, picture: pictureOf(row),
+    username: row.username || null, bio: row.bio || null,
+    hasUploadedPhoto: Boolean(row.avatar_key),
+  };
+}
+
+// Every account gets a username, generated from their name or email the
+// first time we see them without one. They can change it in Edit profile.
+async function ensureUsername(env, row) {
+  if (!row || row.username) return row;
+  const base = usernameBase(row.name, row.email);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const candidate = attempt === 0 ? base : `${base.slice(0, 24 - String(attempt).length - 1)}_${attempt}`;
+    try {
+      const res = await env.DB.prepare(
+        "UPDATE users SET username = ? WHERE id = ? AND username IS NULL"
+      ).bind(candidate, row.id).run();
+      if (res.meta && res.meta.changes) { row.username = candidate; return row; }
+      const fresh = await env.DB.prepare("SELECT username FROM users WHERE id = ?").bind(row.id).first();
+      if (fresh && fresh.username) { row.username = fresh.username; return row; }
+    } catch {
+      // Unique index: somebody else holds that name. Try the next suffix.
+    }
+  }
+  return row;
+}
+
+async function addFriendship(env, aId, bId) {
+  if (!aId || !bId || aId === bId) return false;
+  const [low, high] = friendshipPair(aId, bId);
+  const res = await env.DB.prepare(
+    "INSERT INTO friendships (user_low, user_high, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
+  ).bind(low, high, new Date().toISOString()).run();
+  return Boolean(res.meta && res.meta.changes);
+}
+
+async function areFriends(env, aId, bId) {
+  if (!aId || !bId || aId === bId) return false;
+  const [low, high] = friendshipPair(aId, bId);
+  const row = await env.DB.prepare(
+    "SELECT 1 AS ok FROM friendships WHERE user_low = ? AND user_high = ?"
+  ).bind(low, high).first();
+  return Boolean(row);
+}
+
+async function userByUsername(env, username) {
+  return env.DB.prepare("SELECT * FROM users WHERE username = ?")
+    .bind(normalizeUsername(username)).first();
 }
 
 // ---------- challenge helpers ----------
@@ -107,7 +176,7 @@ async function challengeState(env, challenge, user, origin) {
   const day = Math.min(Math.max(dayNumber(start, today), 1), challenge.duration_days);
 
   const memberRows = (await env.DB.prepare(
-    `SELECT u.id, u.name, u.picture, m.joined_at FROM members m
+    `SELECT u.id, u.name, u.picture, u.username, u.bio, u.avatar_key, m.joined_at FROM members m
      JOIN users u ON u.id = m.user_id WHERE m.challenge_id = ? ORDER BY m.joined_at`
   ).bind(challenge.id).all()).results;
 
@@ -147,7 +216,9 @@ async function challengeState(env, challenge, user, origin) {
   return {
     id: challenge.id,
     name: challenge.name,
-    exercise: challenge.exercise,
+    exercise: challenge.activity || challenge.exercise,
+    activity: challenge.activity || challenge.exercise,
+    unit: challenge.unit || challenge.activity || challenge.exercise,
     stake: challenge.stake,
     timezone: challenge.timezone,
     startDate: start,
@@ -182,7 +253,8 @@ async function challengeState(env, challenge, user, origin) {
       return {
         userId: m.id,
         name: m.name,
-        picture: m.picture,
+        username: m.username || null,
+        picture: pictureOf(m),
         isMe: m.id === user.id,
         out: e.out,
         outDate: e.outDate,
@@ -230,17 +302,24 @@ async function recordAuthAttempt(env, email, ip, success) {
   ]);
 }
 
-function publicUser(row) {
-  return row ? { id: row.id, email: row.email, name: row.name, picture: row.picture } : null;
-}
-
 async function userByEmail(env, email) {
   return env.DB.prepare("SELECT * FROM users WHERE lower(email) = ?").bind(email).first();
 }
 
-async function startSession(env, request, userRow, status = 200) {
+async function startSession(env, request, userRow, status = 200, inviteUsername = null) {
+  await ensureUsername(env, userRow);
+  // Signing up or signing in from someone's personal link makes you
+  // friends straight away. That is the whole point of the link.
+  let friendAdded = null;
+  if (inviteUsername) {
+    const inviter = await userByUsername(env, inviteUsername);
+    if (inviter && inviter.id !== userRow.id) {
+      await addFriendship(env, userRow.id, inviter.id);
+      friendAdded = { name: inviter.name, username: inviter.username };
+    }
+  }
   const sessionCookies = await createSession(env, request, userRow.id);
-  return json({ ok: true, user: publicUser(userRow) }, status, { "set-cookie": sessionCookies });
+  return json({ ok: true, user: publicUser(userRow), friendAdded }, status, { "set-cookie": sessionCookies });
 }
 
 async function register(env, request) {
@@ -281,7 +360,7 @@ async function register(env, request) {
     return fail("An account with that email already exists. Sign in instead.", 409);
   }
   await recordAuthAttempt(env, email, ip, true);
-  return startSession(env, request, { id, email, name, picture: null }, 201);
+  return startSession(env, request, { id, email, name, picture: null }, 201, body.inviteUsername);
 }
 
 async function passwordLogin(env, request) {
@@ -310,7 +389,7 @@ async function passwordLogin(env, request) {
     await env.DB.prepare("UPDATE users SET email = ? WHERE id = ?").bind(email, user.id).run().catch(() => {});
     user.email = email;
   }
-  return startSession(env, request, user);
+  return startSession(env, request, user, 200, body.inviteUsername);
 }
 
 // The browser signs in with Google Identity Services and posts the ID
@@ -367,7 +446,7 @@ async function googleLogin(env, request) {
       user = { ...user, name, picture };
     }
   }
-  return startSession(env, request, user);
+  return startSession(env, request, user, 200, body.inviteUsername);
 }
 
 async function demoLogin(env, request) {
@@ -379,8 +458,8 @@ async function demoLogin(env, request) {
   await env.DB.prepare(
     "INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, NULL, ?, ?, NULL, ?) ON CONFLICT(id) DO NOTHING"
   ).bind(id, `${who}@demo.local`, name, new Date().toISOString()).run();
-  const sessionCookies = await createSession(env, request, id);
-  return json({ ok: true }, 200, { "set-cookie": sessionCookies });
+  const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first();
+  return startSession(env, request, row, 200, body.inviteUsername);
 }
 
 // ---------- API routes ----------
@@ -406,7 +485,8 @@ async function api(env, request, url) {
   const inviteMatch = path.match(/^\/api\/invite\/([A-Za-z0-9]+)$/);
   if (inviteMatch && method === "GET") {
     const challenge = await env.DB.prepare(
-      `SELECT c.*, u.name AS owner_name,
+      `SELECT c.*, u.name AS owner_name, u.username AS owner_username,
+              u.picture AS owner_picture, u.avatar_key AS owner_avatar_key, u.id AS owner_user_id,
        (SELECT COUNT(*) FROM members m WHERE m.challenge_id = c.id) AS member_count
        FROM challenges c JOIN users u ON u.id = c.owner_id WHERE c.invite_code = ?`
     ).bind(inviteMatch[1].toUpperCase()).first();
@@ -416,13 +496,57 @@ async function api(env, request, url) {
       challengeId: challenge.id,
       name: challenge.name,
       ownerName: challenge.owner_name,
+      ownerUsername: challenge.owner_username || null,
+      ownerPicture: pictureOf({ id: challenge.owner_user_id, picture: challenge.owner_picture, avatar_key: challenge.owner_avatar_key }),
       memberCount: challenge.member_count,
-      exercise: challenge.exercise,
+      exercise: challenge.activity || challenge.exercise,
+      activity: challenge.activity || challenge.exercise,
+      unit: challenge.unit || challenge.activity || challenge.exercise,
+      durationDays: challenge.duration_days,
       startDate: challenge.start_date,
       startReps: challenge.start_reps,
       dailyIncrease: challenge.daily_increase,
       stake: challenge.stake,
       alreadyMember: user ? await isMember(env, challenge.id, user.id) : false,
+    });
+  }
+
+  const publicUserMatch = path.match(/^\/api\/users\/([A-Za-z0-9_]+)$/);
+  if (publicUserMatch && method === "GET") {
+    const profile = await userByUsername(env, publicUserMatch[1]);
+    if (!profile) return fail("That person is not on One More. Check the link and try again.", 404);
+    const viewer = await currentUser(env, request);
+    const challengeRows = (await env.DB.prepare(
+      `SELECT c.* FROM challenges c JOIN members m ON m.challenge_id = c.id
+       WHERE m.user_id = ? ORDER BY c.created_at DESC`
+    ).bind(profile.id).all()).results;
+    let streak = 0;
+    const openChallenges = [];
+    for (const row of challengeRows) {
+      const state = await challengeState(env, row, { id: profile.id }, url.origin);
+      streak = Math.max(streak, state.streak);
+      if (state.phase !== "finished" && !state.winner) {
+        openChallenges.push({
+          id: state.id, name: state.name, activity: state.activity, unit: state.unit,
+          phase: state.phase, startDate: state.startDate, dayNumber: state.dayNumber,
+          durationDays: state.durationDays, repsToday: state.repsToday,
+          memberCount: state.members.length,
+          inviteCode: state.inviteCode, inviteUrl: state.inviteUrl,
+          viewerIsMember: viewer ? state.members.some((m) => m.userId === viewer.id) : false,
+        });
+      }
+    }
+    return json({
+      user: {
+        id: profile.id, name: profile.name, username: profile.username,
+        bio: profile.bio || null, picture: pictureOf(profile),
+      },
+      streak,
+      challengeCount: challengeRows.length,
+      openChallenges,
+      isMe: Boolean(viewer && viewer.id === profile.id),
+      isFriend: viewer ? await areFriends(env, viewer.id, profile.id) : false,
+      signedIn: Boolean(viewer),
     });
   }
 
@@ -432,8 +556,9 @@ async function api(env, request, url) {
 
   if (path === "/api/feed" && method === "GET") {
     const rows = (await env.DB.prepare(
-      `SELECT p.id, p.challenge_id, c.name AS challenge_name, p.user_id,
-              u.name, u.picture, p.day_date, p.reps, p.note, p.created_at,
+      `SELECT p.id, p.challenge_id, c.name AS challenge_name,
+              c.activity, c.unit, c.exercise, p.user_id,
+              u.name, u.username, u.picture, u.avatar_key, p.day_date, p.reps, p.note, p.created_at,
               (SELECT COUNT(*) FROM reactions r WHERE r.proof_id = p.id) AS kudos_count,
               EXISTS(SELECT 1 FROM reactions r WHERE r.proof_id = p.id AND r.user_id = ?) AS kudos_by_me
        FROM proofs p
@@ -448,9 +573,12 @@ async function api(env, request, url) {
         id: p.id,
         challengeId: p.challenge_id,
         challengeName: p.challenge_name,
+        activity: p.activity || p.exercise,
+        unit: p.unit || p.activity || p.exercise,
         userId: p.user_id,
         name: p.name,
-        picture: p.picture,
+        username: p.username || null,
+        picture: pictureOf({ id: p.user_id, picture: p.picture, avatar_key: p.avatar_key }),
         isMe: p.user_id === user.id,
         dayDate: p.day_date,
         reps: p.reps,
@@ -502,60 +630,170 @@ async function api(env, request, url) {
       inviteUrl: `${url.origin}/join/${c.invite_code}`,
       memberCount: c.member_count,
     }));
-    if (!challengeRows.length) return json({ friends: [], challenges });
+    const invite = user.username
+      ? { username: user.username, inviteUrl: `${url.origin}/u/${user.username}` }
+      : null;
 
-    const ids = challengeRows.map((c) => c.id);
-    const marks = ids.map(() => "?").join(", ");
-    const todayByChallenge = new Map(
-      challengeRows.map((c) => [c.id, dateInTimezone(new Date(), c.timezone)])
-    );
-    const memberRows = (await env.DB.prepare(
-      `SELECT m.challenge_id, u.id, u.name, u.picture FROM members m
-       JOIN users u ON u.id = m.user_id
-       WHERE m.challenge_id IN (${marks}) AND u.id != ?`
-    ).bind(...ids, user.id).all()).results;
-    const proofRows = (await env.DB.prepare(
-      `SELECT user_id, challenge_id, day_date, reps FROM proofs
-       WHERE challenge_id IN (${marks}) AND user_id != ?`
-    ).bind(...ids, user.id).all()).results;
+    // Real friends first, then anyone sharing a challenge who is not a
+    // friend yet, so nobody from v2 disappears from this screen.
+    const friendRows = (await env.DB.prepare(
+      `SELECT u.id, u.name, u.username, u.bio, u.picture, u.avatar_key
+       FROM friendships f
+       JOIN users u ON u.id = CASE WHEN f.user_low = ? THEN f.user_high ELSE f.user_low END
+       WHERE f.user_low = ? OR f.user_high = ?`
+    ).bind(user.id, user.id, user.id).all()).results;
+    const friendIds = new Set(friendRows.map((f) => f.id));
 
     const byUser = new Map();
-    for (const m of memberRows) {
-      if (!byUser.has(m.id)) {
-        byUser.set(m.id, {
-          userId: m.id, name: m.name, picture: m.picture,
-          challenges: [], postedToday: false, dates: new Set(),
-          totalReps: 0, streak: 0, datesByChallenge: new Map(),
-        });
-      }
-      const challenge = challenges.find((c) => c.id === m.challenge_id);
-      byUser.get(m.id).challenges.push({ id: challenge.id, name: challenge.name });
+    for (const f of friendRows) {
+      byUser.set(f.id, {
+        userId: f.id, name: f.name, username: f.username || null, bio: f.bio || null,
+        picture: pictureOf(f), isFriend: true,
+        challenges: [], postedToday: false, dates: new Set(),
+        totalReps: 0, streak: 0, datesByChallenge: new Map(),
+      });
     }
-    for (const p of proofRows) {
-      const friend = byUser.get(p.user_id);
-      if (!friend) continue;
-      friend.dates.add(p.day_date);
-      friend.totalReps += p.reps;
-      if (p.day_date === todayByChallenge.get(p.challenge_id)) friend.postedToday = true;
-      if (!friend.datesByChallenge.has(p.challenge_id)) friend.datesByChallenge.set(p.challenge_id, []);
-      friend.datesByChallenge.get(p.challenge_id).push(p.day_date);
-    }
-    const friends = [...byUser.values()].map((f) => {
-      for (const [challengeId, dates] of f.datesByChallenge) {
-        f.streak = Math.max(f.streak, personalStreak(dates, todayByChallenge.get(challengeId)));
+
+    if (challengeRows.length) {
+      const ids = challengeRows.map((c) => c.id);
+      const marks = ids.map(() => "?").join(", ");
+      const todayByChallenge = new Map(
+        challengeRows.map((c) => [c.id, dateInTimezone(new Date(), c.timezone)])
+      );
+      const memberRows = (await env.DB.prepare(
+        `SELECT m.challenge_id, u.id, u.name, u.username, u.bio, u.picture, u.avatar_key
+         FROM members m JOIN users u ON u.id = m.user_id
+         WHERE m.challenge_id IN (${marks}) AND u.id != ?`
+      ).bind(...ids, user.id).all()).results;
+      const proofRows = (await env.DB.prepare(
+        `SELECT user_id, challenge_id, day_date, reps FROM proofs
+         WHERE challenge_id IN (${marks}) AND user_id != ?`
+      ).bind(...ids, user.id).all()).results;
+
+      for (const m of memberRows) {
+        if (!byUser.has(m.id)) {
+          byUser.set(m.id, {
+            userId: m.id, name: m.name, username: m.username || null, bio: m.bio || null,
+            picture: pictureOf(m), isFriend: friendIds.has(m.id),
+            challenges: [], postedToday: false, dates: new Set(),
+            totalReps: 0, streak: 0, datesByChallenge: new Map(),
+          });
+        }
+        const challenge = challenges.find((c) => c.id === m.challenge_id);
+        byUser.get(m.id).challenges.push({ id: challenge.id, name: challenge.name });
       }
-      return {
-        userId: f.userId,
-        name: f.name,
-        picture: f.picture,
-        challenges: f.challenges,
-        postedToday: f.postedToday,
-        daysPosted: f.dates.size,
-        totalReps: f.totalReps,
-        streak: f.streak,
-      };
-    }).sort((a, b) => Number(b.postedToday) - Number(a.postedToday) || a.name.localeCompare(b.name));
-    return json({ friends, challenges });
+      for (const proof of proofRows) {
+        const friend = byUser.get(proof.user_id);
+        if (!friend) continue;
+        friend.dates.add(proof.day_date);
+        friend.totalReps += proof.reps;
+        if (proof.day_date === todayByChallenge.get(proof.challenge_id)) friend.postedToday = true;
+        if (!friend.datesByChallenge.has(proof.challenge_id)) friend.datesByChallenge.set(proof.challenge_id, []);
+        friend.datesByChallenge.get(proof.challenge_id).push(proof.day_date);
+      }
+      for (const friend of byUser.values()) {
+        for (const [challengeId, dates] of friend.datesByChallenge) {
+          friend.streak = Math.max(friend.streak, personalStreak(dates, todayByChallenge.get(challengeId)));
+        }
+      }
+    }
+
+    const friends = [...byUser.values()].map((f) => ({
+      userId: f.userId,
+      name: f.name,
+      username: f.username,
+      bio: f.bio,
+      picture: f.picture,
+      isFriend: f.isFriend,
+      challenges: f.challenges,
+      postedToday: f.postedToday,
+      daysPosted: f.dates.size,
+      totalReps: f.totalReps,
+      streak: f.streak,
+    })).sort((a, b) =>
+      Number(b.isFriend) - Number(a.isFriend)
+      || Number(b.postedToday) - Number(a.postedToday)
+      || a.name.localeCompare(b.name));
+
+    // Challenge invites waiting for me, and ones I sent that are pending.
+    const inviteRows = (await env.DB.prepare(
+      `SELECT i.id, i.challenge_id, i.status, i.created_at,
+              c.name AS challenge_name, c.activity, c.unit, c.exercise,
+              c.start_date, c.start_reps, c.daily_increase, c.duration_days, c.stake,
+              fu.name AS from_name, fu.username AS from_username,
+              fu.picture AS from_picture, fu.avatar_key AS from_avatar_key, fu.id AS from_id,
+              tu.name AS to_name, tu.username AS to_username
+       FROM challenge_invites i
+       JOIN challenges c ON c.id = i.challenge_id
+       JOIN users fu ON fu.id = i.from_user
+       JOIN users tu ON tu.id = i.to_user
+       WHERE i.status = 'pending' AND (i.to_user = ? OR i.from_user = ?)
+       ORDER BY i.created_at DESC`
+    ).bind(user.id, user.id).all()).results;
+    const mapInvite = (i) => ({
+      id: i.id,
+      challengeId: i.challenge_id,
+      challengeName: i.challenge_name,
+      activity: i.activity || i.exercise,
+      unit: i.unit || i.activity || i.exercise,
+      startDate: i.start_date,
+      startReps: i.start_reps,
+      dailyIncrease: i.daily_increase,
+      durationDays: i.duration_days,
+      stake: i.stake,
+      fromName: i.from_name,
+      fromUsername: i.from_username || null,
+      fromPicture: pictureOf({ id: i.from_id, picture: i.from_picture, avatar_key: i.from_avatar_key }),
+      toName: i.to_name,
+      toUsername: i.to_username || null,
+      createdAt: i.created_at,
+    });
+    const pendingInvites = inviteRows.filter((i) => i.to_name && i.from_id !== user.id).map(mapInvite);
+    const sentInvites = inviteRows.filter((i) => i.from_id === user.id).map(mapInvite);
+
+    return json({ friends, challenges, invite, pendingInvites, sentInvites });
+  }
+
+  if (path === "/api/friends/add" && method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const other = body.username
+      ? await userByUsername(env, body.username)
+      : body.userId
+        ? await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(String(body.userId)).first()
+        : null;
+    if (!other) return fail("That person is not on One More. Check the username and try again.", 404);
+    if (other.id === user.id) return fail("You cannot add yourself.");
+    const added = await addFriendship(env, user.id, other.id);
+    return json({
+      ok: true, alreadyFriends: !added,
+      friend: { name: other.name, username: other.username || null, picture: pictureOf(other) },
+    });
+  }
+
+  const challengeInviteMatch = path.match(/^\/api\/challenge-invites\/([A-Za-z0-9-]+)\/(accept|decline)$/);
+  if (challengeInviteMatch && method === "POST") {
+    const invite = await env.DB.prepare(
+      "SELECT * FROM challenge_invites WHERE id = ? AND to_user = ?"
+    ).bind(challengeInviteMatch[1], user.id).first();
+    if (!invite) return fail("That invite is not there anymore.", 404);
+    if (invite.status !== "pending") return fail("That invite was already answered.");
+    const now = new Date().toISOString();
+    if (challengeInviteMatch[2] === "decline") {
+      await env.DB.prepare(
+        "UPDATE challenge_invites SET status = 'declined', responded_at = ? WHERE id = ?"
+      ).bind(now, invite.id).run();
+      return json({ ok: true, declined: true });
+    }
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO members (challenge_id, user_id, joined_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
+      ).bind(invite.challenge_id, user.id, now),
+      env.DB.prepare(
+        "UPDATE challenge_invites SET status = 'accepted', responded_at = ? WHERE id = ?"
+      ).bind(now, invite.id),
+    ]);
+    await addFriendship(env, user.id, invite.from_user);
+    return json({ ok: true, challengeId: invite.challenge_id });
   }
 
   if (path === "/api/profile" && method === "GET") {
@@ -577,8 +815,11 @@ async function api(env, request, url) {
       currentStreak = Math.max(currentStreak, state.streak);
       best = Math.max(best, state.bestStreak);
     }
+    const units = [...new Set(challengeRows.map((c) => c.unit || c.activity || c.exercise))];
     return json({
       user,
+      inviteUrl: user.username ? `${url.origin}/u/${user.username}` : null,
+      totalLabel: units.length === 1 ? `Total ${units[0]}` : "Total logged",
       totalReps: proofRows.reduce((sum, p) => sum + p.reps, 0),
       daysPosted: new Set(proofRows.map((p) => p.day_date)).size,
       currentStreak,
@@ -589,11 +830,80 @@ async function api(env, request, url) {
 
   if (path === "/api/profile" && method === "POST") {
     const body = await request.json().catch(() => ({}));
-    const name = String(body.name || "").trim();
+    const name = body.name === undefined ? user.name : String(body.name || "").trim();
     if (!name) return fail("Enter your name.");
     if (name.length > 80) return fail("Use a name with 80 characters or fewer.");
-    await env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, user.id).run();
-    return json({ user: { ...user, name } });
+    let username = user.username;
+    if (body.username !== undefined) {
+      username = normalizeUsername(body.username);
+      const usernameError = validateUsername(username);
+      if (usernameError) return fail(usernameError);
+      if (username !== user.username) {
+        const taken = await userByUsername(env, username);
+        if (taken && taken.id !== user.id) {
+          return fail("That username is taken. Pick another.", 409);
+        }
+      }
+    }
+    let bio = user.bio || null;
+    if (body.bio !== undefined) {
+      bio = String(body.bio || "").trim().slice(0, 160) || null;
+    }
+    try {
+      await env.DB.prepare("UPDATE users SET name = ?, username = ?, bio = ? WHERE id = ?")
+        .bind(name, username, bio, user.id).run();
+    } catch {
+      return fail("That username is taken. Pick another.", 409);
+    }
+    return json({ user: { ...user, name, username, bio } });
+  }
+
+  if (path === "/api/username-available" && method === "GET") {
+    const username = normalizeUsername(url.searchParams.get("u"));
+    const usernameError = validateUsername(username);
+    if (usernameError) return json({ available: false, username, error: usernameError });
+    if (username === user.username) return json({ available: true, username, yours: true });
+    const taken = await userByUsername(env, username);
+    return json({
+      available: !taken, username,
+      error: taken ? "That username is taken. Pick another." : null,
+    });
+  }
+
+  if (path === "/api/profile/avatar" && method === "POST") {
+    const form = await request.formData().catch(() => null);
+    const file = form && form.get("photo");
+    if (!file || typeof file === "string") return fail("Pick a photo first.");
+    if (!AVATAR_TYPES.includes(file.type)) return fail("Use a JPG, PNG or WebP photo.");
+    if (file.size === 0) return fail("That photo file is empty.");
+    if (file.size > MAX_AVATAR_BYTES) return fail("That photo is over 2MB. Pick a smaller one.");
+    const bytes = await file.arrayBuffer();
+    // Check the file really is the image type it claims to be.
+    const head = new Uint8Array(bytes.slice(0, 12));
+    const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+    const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+    const isWebp = String.fromCharCode(...head.slice(0, 4)) === "RIFF"
+      && String.fromCharCode(...head.slice(8, 12)) === "WEBP";
+    if ((file.type === "image/jpeg" && !isJpeg)
+      || (file.type === "image/png" && !isPng)
+      || (file.type === "image/webp" && !isWebp)) {
+      return fail("That file is not a real photo. Pick another.");
+    }
+    const meRow = await env.DB.prepare("SELECT avatar_key FROM users WHERE id = ?").bind(user.id).first();
+    const key = `avatar/${user.id}/${randomToken(6)}`;
+    await env.VIDEOS.put(key, bytes, { metadata: { contentType: file.type } });
+    await env.DB.prepare("UPDATE users SET avatar_key = ? WHERE id = ?").bind(key, user.id).run();
+    if (meRow && meRow.avatar_key) await env.VIDEOS.delete(meRow.avatar_key).catch(() => {});
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first();
+    return json({ ok: true, user: publicUser(fresh) });
+  }
+
+  if (path === "/api/profile/avatar" && method === "DELETE") {
+    const meRow = await env.DB.prepare("SELECT avatar_key FROM users WHERE id = ?").bind(user.id).first();
+    await env.DB.prepare("UPDATE users SET avatar_key = NULL WHERE id = ?").bind(user.id).run();
+    if (meRow && meRow.avatar_key) await env.VIDEOS.delete(meRow.avatar_key).catch(() => {});
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first();
+    return json({ ok: true, user: publicUser(fresh) });
   }
 
   if (path === "/api/challenges" && method === "GET") {
@@ -607,7 +917,8 @@ async function api(env, request, url) {
       const meMember = state.members.find((m) => m.isMe);
       const winner = state.members.find((m) => m.userId === state.winner);
       summaries.push({
-        id: state.id, name: state.name, exercise: state.exercise, phase: state.phase,
+        id: state.id, name: state.name, exercise: state.exercise,
+        activity: state.activity, unit: state.unit, phase: state.phase,
         startDate: state.startDate, startReps: state.startReps, dayNumber: state.dayNumber,
         durationDays: state.durationDays, repsToday: state.repsToday, streak: state.streak,
         postedToday: Boolean(meMember && meMember.postedToday),
@@ -620,10 +931,13 @@ async function api(env, request, url) {
   if (path === "/api/challenges" && method === "POST") {
     const body = await request.json().catch(() => ({}));
     const name = String(body.name || "").trim().slice(0, 80);
-    const exercise = String(body.exercise || "push-ups").trim().slice(0, 40) || "push-ups";
+    const activity = String(body.activity || body.exercise || "push-ups").trim().slice(0, 40) || "push-ups";
+    const unit = String(body.unit || activity).trim().slice(0, 30) || activity;
+    const exercise = activity; // legacy column stays in sync
     const startDate = String(body.startDate || "2027-01-01");
-    const startReps = Math.min(1000, Math.max(1, Number(body.startReps) || 1));
-    const dailyIncrease = Math.min(100, Math.max(0, Number(body.dailyIncrease ?? 1)));
+    const startReps = Math.min(100000, Math.max(1, Math.round(Number(body.startReps) || 1)));
+    const dailyIncrease = Math.min(10000, Math.max(0, Math.round(Number(body.dailyIncrease ?? 1))));
+    const durationDays = Math.min(365, Math.max(1, Math.round(Number(body.durationDays) || DURATION_DAYS)));
     const stake = String(body.stake || "Loser buys dinner, winner picks the place").trim().slice(0, 140);
     const timezone = String(body.timezone || "Africa/Lagos");
     if (!name) return fail("Give the challenge a name.");
@@ -638,17 +952,38 @@ async function api(env, request, url) {
       if (!clash) break;
       code = inviteCode();
     }
+    // A chosen friend gets an in-app invite to accept. They are not put
+    // in the challenge behind their back.
+    let opponent = null;
+    if (body.opponentUserId) {
+      opponent = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
+        .bind(String(body.opponentUserId)).first();
+      if (!opponent) return fail("That friend is not on One More anymore.", 404);
+      if (opponent.id === user.id) return fail("Pick someone else to challenge.");
+      if (!(await areFriends(env, user.id, opponent.id))) {
+        return fail("Add them as a friend first, then challenge them.", 403);
+      }
+    }
     const now = new Date().toISOString();
-    await env.DB.batch([
+    const statements = [
       env.DB.prepare(
-        `INSERT INTO challenges (id, owner_id, name, exercise, start_date, start_reps, daily_increase,
+        `INSERT INTO challenges (id, owner_id, name, exercise, activity, unit, start_date, start_reps, daily_increase,
          duration_days, stake, timezone, invite_code, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(id, user.id, name, exercise, startDate, startReps, dailyIncrease, DURATION_DAYS, stake, timezone, code, now),
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(id, user.id, name, exercise, activity, unit, startDate, startReps, dailyIncrease, durationDays, stake, timezone, code, now),
       env.DB.prepare("INSERT INTO members (challenge_id, user_id, joined_at) VALUES (?, ?, ?)")
         .bind(id, user.id, now),
-    ]);
-    return json({ id, inviteCode: code }, 201);
+    ];
+    if (opponent) {
+      statements.push(env.DB.prepare(
+        "INSERT INTO challenge_invites (id, challenge_id, from_user, to_user, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
+      ).bind(crypto.randomUUID(), id, user.id, opponent.id, now));
+    }
+    await env.DB.batch(statements);
+    return json({
+      id, inviteCode: code,
+      inviteSentTo: opponent ? { name: opponent.name, username: opponent.username || null } : null,
+    }, 201);
   }
 
   if (path === "/api/challenges/join" && method === "POST") {
@@ -656,9 +991,13 @@ async function api(env, request, url) {
     const code = String(body.code || "").trim().toUpperCase();
     const challenge = await env.DB.prepare("SELECT id FROM challenges WHERE invite_code = ?").bind(code).first();
     if (!challenge) return fail("That invite code does not exist. Check it and try again.", 404);
+    const existingMembers = (await env.DB.prepare(
+      "SELECT user_id FROM members WHERE challenge_id = ?"
+    ).bind(challenge.id).all()).results;
     await env.DB.prepare(
       "INSERT INTO members (challenge_id, user_id, joined_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
     ).bind(challenge.id, user.id, new Date().toISOString()).run();
+    for (const m of existingMembers) await addFriendship(env, user.id, m.user_id);
     return json({ id: challenge.id });
   }
 
@@ -679,7 +1018,7 @@ async function api(env, request, url) {
       const end = endDate(challenge.start_date, challenge.duration_days);
       const last = today > end ? end : today;
       const memberRows = (await env.DB.prepare(
-        `SELECT u.id, u.name, u.picture, m.joined_at FROM members m JOIN users u ON u.id = m.user_id
+        `SELECT u.id, u.name, u.username, u.picture, u.avatar_key, m.joined_at FROM members m JOIN users u ON u.id = m.user_id
          WHERE m.challenge_id = ? ORDER BY m.joined_at`
       ).bind(challenge.id).all()).results;
       const proofRows = (await env.DB.prepare(
@@ -703,7 +1042,8 @@ async function api(env, request, url) {
               return {
                 userId: m.id,
                 name: m.name,
-                picture: m.picture,
+                username: m.username || null,
+                picture: pictureOf(m),
                 isMe: m.id === user.id,
                 proof: proof ? {
                   id: proof.id,
@@ -733,6 +1073,8 @@ async function api(env, request, url) {
       );
       return json({
         days,
+        activity: challenge.activity || challenge.exercise,
+        unit: challenge.unit || challenge.activity || challenge.exercise,
         streak: teamStreak(evaluated.completeDates, last, challenge.start_date),
         bestStreak: bestStreak(evaluated.completeDates),
         completeDatesCount: evaluated.completeDates.length,
@@ -819,11 +1161,14 @@ async function api(env, request, url) {
       const now = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare(
-          `INSERT INTO challenges (id, owner_id, name, exercise, start_date, start_reps, daily_increase,
+          `INSERT INTO challenges (id, owner_id, name, exercise, activity, unit, start_date, start_reps, daily_increase,
            duration_days, stake, timezone, invite_code, rematch_of, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
-          id, user.id, challenge.name, challenge.exercise, addDays(today, 1),
+          id, user.id, challenge.name, challenge.exercise,
+          challenge.activity || challenge.exercise,
+          challenge.unit || challenge.activity || challenge.exercise,
+          addDays(today, 1),
           challenge.start_reps, challenge.daily_increase, challenge.duration_days,
           challenge.stake, challenge.timezone, inviteCode(), challenge.id, now
         ),
@@ -901,6 +1246,64 @@ export default {
         });
       }
       if (path.startsWith("/api/")) return api(env, request, url);
+      const avatarMatch = path.match(/^\/avatars\/([A-Za-z0-9-]+)$/);
+      if (avatarMatch && request.method === "GET") {
+        const row = await env.DB.prepare("SELECT avatar_key FROM users WHERE id = ?")
+          .bind(avatarMatch[1]).first();
+        if (!row || !row.avatar_key) return fail("Photo not found.", 404);
+        const stored = await new KvVideoStorage(env.VIDEOS).get(row.avatar_key);
+        if (!stored) return fail("Photo not found.", 404);
+        return new Response(stored.body, {
+          headers: {
+            "content-type": stored.contentType || "image/jpeg",
+            "cache-control": "public, max-age=31536000, immutable",
+          },
+        });
+      }
+      const userPageMatch = path.match(/^\/u\/([A-Za-z0-9_]+)$/);
+      if (userPageMatch && request.method === "GET") {
+        const profile = await userByUsername(env, userPageMatch[1]);
+        const escHtml = (v) => String(v == null ? "" : v)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+        if (!profile) {
+          const notFound = HTML
+            .replace("<title>One More</title>", "<title>Not found - One More</title>");
+          return new Response(notFound, {
+            status: 404,
+            headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+          });
+        }
+        const first = String(profile.name || "").trim().split(/\s+/)[0] || profile.name;
+        const title = `${first} wants to challenge you on One More`;
+        const description = profile.bio
+          || `Join ${first} on One More. Pick a challenge, post video proof every night, keep the streak alive.`;
+        const picture = pictureOf(profile);
+        const image = picture
+          ? (picture.startsWith("http") ? picture : `${url.origin}${picture}`)
+          : `${url.origin}/icon-512.png`;
+        const og = [
+          `<meta property="og:type" content="profile">`,
+          `<meta property="og:site_name" content="One More">`,
+          `<meta property="og:title" content="${escHtml(title)}">`,
+          `<meta property="og:description" content="${escHtml(description)}">`,
+          `<meta property="og:url" content="${escHtml(url.origin + "/u/" + profile.username)}">`,
+          `<meta property="og:image" content="${escHtml(image)}">`,
+          `<meta name="twitter:card" content="summary">`,
+          `<meta name="twitter:title" content="${escHtml(title)}">`,
+          `<meta name="twitter:description" content="${escHtml(description)}">`,
+          `<meta name="twitter:image" content="${escHtml(image)}">`,
+        ].join("\n");
+        const page = HTML
+          .replace("<title>One More</title>", `<title>${escHtml(title)}</title>`)
+          .replace(
+            '<meta name="description" content="One challenge with your best friend. Video proof every night. No video, no day.">',
+            `<meta name="description" content="${escHtml(description)}">\n${og}`
+          );
+        return new Response(page, {
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
+        });
+      }
       if (path === "/privacy") {
         return new Response(PRIVACY_HTML, {
           headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" },

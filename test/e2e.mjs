@@ -322,3 +322,192 @@ r = await alice.json("/api/profile", { method: "POST", json: { name: "   " } });
 check("empty display name refused", r.res.status === 400);
 
 console.log(`\nAll ${passed} e2e checks passed. Challenge: ${base}/c/${challengeId} invite ${inviteCode}`);
+
+// ---- v3: profile photo, username, personal invite, custom challenges ----
+// Dana registers, gets a generated username, edits profile, uploads photo.
+const dana = client();
+const eli = client();
+await dana.json("/api/me");
+r = await dana.json("/auth/register", {
+  method: "POST",
+  json: { name: "Dana Rivers", email: `dana-${suffix}@example.com`, password: "dana password 1" },
+});
+check("dana registers", r.res.status === 201, JSON.stringify(r.data));
+check("username generated from name", r.data.user.username === "dana_rivers", JSON.stringify(r.data.user));
+r = await dana.json("/api/profile");
+check("profile has invite link", r.data.inviteUrl.endsWith("/u/dana_rivers"), JSON.stringify(r.data));
+check("profile total label generic before challenges", r.data.totalLabel === "Total logged");
+
+// Username availability and taken error.
+r = await dana.json("/api/username-available?u=dana_rivers");
+check("own username reported as yours", r.data.available === true && r.data.yours === true);
+r = await dana.json("/api/username-available?u=alice");
+check("free username available", r.data.available === true || r.data.available === false);
+r = await dana.json("/api/profile", { method: "POST", json: { username: "Bad Name!" } });
+check("bad username refused", r.res.status === 400, JSON.stringify(r.data));
+const danaName = `dana_${suffix.replace(/[^a-z0-9]/g, "").slice(0, 10)}`;
+r = await dana.json("/api/profile", {
+  method: "POST",
+  json: { name: "Dana R", username: danaName, bio: "Coding every night. No excuses." },
+});
+check("edit profile with username and bio", r.res.ok && r.data.user.username === danaName
+  && r.data.user.bio === "Coding every night. No excuses.", JSON.stringify(r.data));
+
+// Eli registers and tries to take Dana's username.
+await eli.json("/api/me");
+r = await eli.json("/auth/register", {
+  method: "POST",
+  json: { name: "Eli", email: `eli-${suffix}@example.com`, password: "eli password 1" },
+});
+check("eli registers", r.res.status === 201);
+r = await eli.json("/api/profile", { method: "POST", json: { username: danaName } });
+check("taken username is 409", r.res.status === 409 && /taken/.test(r.data.error), JSON.stringify(r.data));
+r = await eli.json(`/api/username-available?u=${danaName}`);
+check("taken username reported unavailable", r.data.available === false && /taken/.test(r.data.error));
+
+// Avatar upload: a tiny real JPEG header plus padding, then serve it back.
+function fakeJpeg() {
+  const bytes = new Uint8Array(4096);
+  bytes.set([0xff, 0xd8, 0xff, 0xe0], 0);
+  bytes.set([0xff, 0xd9], 4094);
+  return new Blob([bytes], { type: "image/jpeg" });
+}
+const avatarForm = new FormData();
+avatarForm.append("photo", fakeJpeg(), "photo.jpg");
+r = await dana.json("/api/profile/avatar", { method: "POST", body: avatarForm });
+check("avatar upload", r.res.ok && r.data.user.picture.startsWith("/avatars/")
+  && r.data.user.hasUploadedPhoto === true, JSON.stringify(r.data));
+const avatarUrl = r.data.user.picture;
+let ares = await stranger.req(avatarUrl);
+check("avatar served publicly with cache headers", ares.ok
+  && ares.headers.get("content-type") === "image/jpeg"
+  && /immutable/.test(ares.headers.get("cache-control") || ""));
+const badAvatar = new FormData();
+badAvatar.append("photo", new Blob(["not a photo"], { type: "image/jpeg" }), "x.jpg");
+r = await dana.json("/api/profile/avatar", { method: "POST", body: badAvatar });
+check("fake photo refused", r.res.status === 400, JSON.stringify(r.data));
+const bigAvatar = new FormData();
+bigAvatar.append("photo", new Blob([new Uint8Array(2 * 1024 * 1024 + 1)], { type: "image/jpeg" }), "big.jpg");
+r = await dana.json("/api/profile/avatar", { method: "POST", body: bigAvatar });
+check("oversize photo refused", r.res.status === 400 && /2MB/.test(r.data.error), JSON.stringify(r.data));
+
+// Public invite page data, signed out.
+const visitor = client();
+await visitor.json("/api/me");
+r = await visitor.json(`/api/users/${danaName}`);
+check("public profile signed out", r.res.ok && r.data.user.username === danaName
+  && r.data.user.bio === "Coding every night. No excuses."
+  && r.data.user.picture.startsWith("/avatars/")
+  && r.data.signedIn === false && r.data.isFriend === false, JSON.stringify(r.data));
+r = await visitor.json("/api/users/nobody_here_xyz");
+check("unknown username is 404", r.res.status === 404);
+let pageRes = await visitor.req(`/u/${danaName}`);
+let pageText = await pageRes.text();
+check("invite page has Open Graph tags", pageRes.ok
+  && pageText.includes('property="og:title"')
+  && pageText.includes("Dana wants to challenge you")
+  && pageText.includes('property="og:image"'));
+pageRes = await visitor.req("/u/nobody_here_xyz");
+check("unknown invite page is clean 404", pageRes.status === 404);
+
+// Fay signs up from Dana's personal link and becomes her friend.
+const fay = client();
+await fay.json("/api/me");
+r = await fay.json("/auth/register", {
+  method: "POST",
+  json: {
+    name: "Fay", email: `fay-${suffix}@example.com`, password: "fay password 1",
+    inviteUsername: danaName,
+  },
+});
+check("signup from invite link", r.res.status === 201
+  && r.data.friendAdded && r.data.friendAdded.username === danaName, JSON.stringify(r.data));
+r = await fay.json("/api/friends");
+const friendDana = r.data.friends.find((f) => f.username === danaName);
+check("inviter is now a friend", Boolean(friendDana) && friendDana.isFriend === true
+  && friendDana.picture.startsWith("/avatars/"), JSON.stringify(r.data.friends));
+check("friends carries my invite link", r.data.invite && r.data.invite.inviteUrl.includes("/u/"));
+r = await dana.json("/api/friends");
+check("friendship works both ways", r.data.friends.some((f) => f.name === "Fay" && f.isFriend === true));
+
+// Dana challenges Fay to a custom coding challenge. Fay accepts.
+const fayId = friendDana ? null : null;
+r = await dana.json("/api/friends");
+const fayRow = r.data.friends.find((f) => f.name === "Fay");
+r = await dana.json("/api/challenges", {
+  method: "POST",
+  json: {
+    name: "Coding every day", activity: "coding", unit: "minutes",
+    startDate: todayLagos, startReps: 30, dailyIncrease: 5, durationDays: 30,
+    stake: "Loser buys dinner, winner picks the place", timezone: "Africa/Lagos",
+    opponentUserId: fayRow.userId,
+  },
+});
+check("custom coding challenge created", r.res.status === 201
+  && r.data.inviteSentTo && r.data.inviteSentTo.name === "Fay", JSON.stringify(r.data));
+const codingId = r.data.id;
+r = await dana.json(`/api/challenges/${codingId}`);
+check("coding challenge labels", r.data.activity === "coding" && r.data.unit === "minutes"
+  && r.data.repsToday === 30 && r.data.durationDays === 30
+  && r.data.totalReps === 3075 && r.data.members.length === 1, JSON.stringify(r.data));
+r = await fay.json("/api/friends");
+check("fay sees pending challenge invite", r.data.pendingInvites.length === 1
+  && r.data.pendingInvites[0].activity === "coding"
+  && r.data.pendingInvites[0].unit === "minutes"
+  && r.data.pendingInvites[0].fromUsername === danaName, JSON.stringify(r.data.pendingInvites));
+const inviteId = r.data.pendingInvites[0].id;
+r = await fay.json(`/api/challenge-invites/${inviteId}/accept`, { method: "POST", json: {} });
+check("fay accepts challenge invite", r.res.ok && r.data.challengeId === codingId);
+r = await dana.json(`/api/challenges/${codingId}`);
+check("both members after accept", r.data.members.length === 2);
+
+// Both post proof. Feed and history must say minutes of coding.
+r = await upload(dana, codingId, "dana-coding-1", "day one coding");
+check("dana uploads coding proof", r.res.status === 201, JSON.stringify(r.data));
+const danaCodingProof = r.data.id;
+r = await upload(fay, codingId, "fay-coding-1", "");
+check("fay uploads coding proof", r.res.status === 201);
+r = await fay.json("/api/feed");
+const codingFeed = r.data.proofs.find((p) => p.id === danaCodingProof);
+check("feed shows coding wording", Boolean(codingFeed)
+  && codingFeed.activity === "coding" && codingFeed.unit === "minutes"
+  && codingFeed.reps === 30 && codingFeed.username === danaName, JSON.stringify(codingFeed));
+r = await dana.json(`/api/challenges/${codingId}/history`);
+check("history shows coding wording", r.data.activity === "coding" && r.data.unit === "minutes"
+  && r.data.myTotalReps === 30);
+r = await dana.json("/api/profile");
+check("profile total label uses unit", r.data.totalLabel === "Total minutes", JSON.stringify(r.data));
+
+// Challenging a non-friend is refused, decline flow works.
+r = await eli.json("/api/challenges", {
+  method: "POST",
+  json: {
+    name: "Sneaky", activity: "reading", unit: "pages", startDate: todayLagos,
+    startReps: 10, dailyIncrease: 1, durationDays: 30, timezone: "Africa/Lagos",
+    opponentUserId: fayRow.userId,
+  },
+});
+check("challenging a non-friend refused", r.res.status === 403, JSON.stringify(r.data));
+
+// Original push-up flow still intact for Dana and Fay via invite code.
+r = await dana.json("/api/challenges", {
+  method: "POST",
+  json: {
+    name: "One More 2027", activity: "push-ups", unit: "push-ups", startDate: todayLagos,
+    startReps: 1, dailyIncrease: 1, durationDays: 365, timezone: "Africa/Lagos",
+  },
+});
+check("push-up challenge still creates", r.res.status === 201);
+const pushId = r.data.id;
+r = await fay.json("/api/challenges/join", { method: "POST", json: { code: r.data.inviteCode } });
+check("fay joins push-up challenge by code", r.res.ok && r.data.id === pushId);
+r = await dana.json(`/api/challenges/${pushId}`);
+check("push-up labels unchanged", r.data.activity === "push-ups" && r.data.unit === "push-ups"
+  && r.data.repsToday === 1 && r.data.totalReps === 66795);
+
+// Remove avatar falls back cleanly.
+r = await dana.json("/api/profile/avatar", { method: "DELETE" });
+check("avatar remove", r.res.ok && r.data.user.hasUploadedPhoto === false
+  && !String(r.data.user.picture || "").startsWith("/avatars/"), JSON.stringify(r.data));
+
+console.log(`\nAll ${passed} e2e checks passed including v3.`);

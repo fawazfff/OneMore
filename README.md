@@ -4,15 +4,19 @@ You and your best friend. One challenge for 2027.
 
 Day 1 (January 1): one push-up. Every day after that, one more. Day 365 is 365 push-ups, which is 66,795 push-ups each in one year. Every night you post a video of you doing them. No video, no day. Miss a day and you lose. Loser buys dinner, winner picks the place.
 
-The app has five screens on a bottom nav: Home (today's number, who has posted, the team streak flame, time left until midnight), Friends (your challenges and invite links), Record (record or pick a video and post it), History (past days and videos), and Profile (your account). Your friend can watch your video and leave kudos. Videos are capped at 20MB and the app says so before you upload.
+That push-up challenge is the default, not the limit. A challenge can be anything you type: coding for 30 minutes plus 5 a day, reading 10 pages, running 2 km, writing 200 words. Pick a preset (Push-ups, Coding, Reading, Gym, Study, Running, Writing) or Custom and type the activity, the unit, the day 1 amount, the daily increase (0 for the same every day), the start date and the number of days. Proof is still a video every night.
+
+The app has five screens on a bottom nav: Home (today's amount, who has posted, the team streak flame, time left until midnight), Friends (your friends, your personal invite link, challenge invites), Record (record or pick a video and post it), History (past days and videos), and Profile (photo, username, bio, stats, your invite link). Your friend can watch your video and leave kudos. Videos are capped at 20MB and the app says so before you upload.
+
+Every user has a personal invite link, like `/u/fawaz`. Send it to a friend: they see your photo, name, streak and challenges, make an account, and you become friends straight away. Then either of you can challenge the other; the other person gets an invite in the app to accept or decline. Challenge invite links (`/join/CODE`) still work too and put someone straight into that challenge.
 
 ## Stack
 
 Everything runs on Cloudflare, in one place:
 
 - One Cloudflare Worker serves the app and the API (`src/index.js`, `src/ui.js`)
-- D1 for users, challenges, members, proofs, nudges and kudos reactions (`migrations/0001_init.sql`, `migrations/0002_auth_reactions.sql`)
-- Workers KV for the video files, behind a small adapter in `src/storage.js` so R2 can replace it later. KV is used because it works on the free plan with no payment method on the account. R2 needs a payment method.
+- D1 for users, friendships, challenges, members, proofs, nudges, kudos reactions and challenge invites (`migrations/0001_init.sql` to `migrations/0003_profile_friends_custom.sql`)
+- Workers KV for the video files and profile photos (photos are cropped square and shrunk to about 512px in the browser before upload), behind a small adapter in `src/storage.js` so R2 can replace it later. KV is used because it works on the free plan with no payment method on the account. R2 needs a payment method.
 - Sign-in with Google or with email and password. Google uses Identity Services ID tokens (public client ID only, no client secret). Email accounts store only a salted, hashed password (PBKDF2), never the password itself. There is no password-reset email yet, so keep your password somewhere safe. Either way the Worker sets an httpOnly session cookie.
 - No build step and no frontend framework. Vanilla JS.
 
