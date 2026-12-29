@@ -29,8 +29,11 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 <circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></g></svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v5";
-self.addEventListener("install", (e) => { self.skipWaiting(); });
+const CACHE = "one-more-v7";
+const SHELL = ["/", "/icon.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"];
+self.addEventListener("install", (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
@@ -40,13 +43,29 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
+  // Never cache API, auth, or video. Private data lives in the per-user
+  // client cache, cleared on sign out.
+  if (e.request.method !== "GET" || url.origin !== self.location.origin
+    || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
+  const isStatic = /\.(png|svg|webmanifest)$/.test(url.pathname) || url.pathname.startsWith("/avatars/");
+  if (isStatic) {
+    // Cache first: icons and avatars are versioned or immutable.
+    e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+      return res;
+    })));
+    return;
+  }
+  // Pages: network first so a new deploy is never trapped, shell
+  // fallback offline.
   e.respondWith(
     fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy));
+      }
       return res;
-    }).catch(() => caches.match(e.request))
+    }).catch(() => caches.match(e.request).then((hit) => hit || caches.match("/")))
   );
 });
 `;
@@ -59,6 +78,7 @@ export const HTML = `<!DOCTYPE html>
 <title>One More</title>
 <meta name="description" content="Keep a streak with your friends. Any challenge, video proof every night. No video, no day.">
 <meta name="theme-color" content="#FF8A1E">
+<link rel="preconnect" href="https://accounts.google.com">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -180,7 +200,8 @@ export const HTML = `<!DOCTYPE html>
   .pw-wrap{position:relative}
   .pw-wrap .input{padding-right:52px}
   .pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:40px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:10px}
-  /* ---------- signed out ---------- */
+  
+/* ---------- signed out ---------- */
   .landing{max-width:1060px;margin:0 auto;padding:18px 18px 60px}
   .landing-top{display:flex;align-items:center;justify-content:space-between;padding:8px 0 26px}
   .landing-grid{display:grid;gap:26px}
@@ -519,6 +540,95 @@ export const HTML = `<!DOCTYPE html>
   }
   @media(max-width:360px){.reps-huge{font-size:60px}.hero h1{font-size:34px}.type-tile{font-size:12px}}
   @media(prefers-reduced-motion:reduce){.sk{animation:none}*{animation:none !important;transition:none !important;scroll-behavior:auto !important}}
+
+  /* ---------- v5 polish: motion, phone landing, tablet ---------- */
+  :root{
+    --dur-instant:100ms; --dur-quick:150ms; --dur-standard:220ms; --dur-slow:320ms;
+    --ease-enter:cubic-bezier(0,0,.2,1); --ease-exit:cubic-bezier(.4,0,1,1);
+    --ease-standard:cubic-bezier(.4,0,.2,1);
+  }
+  .btn,.preset,.kudos-btn,.icon-btn,.seg button,.cal-cell,.chip{transition:transform var(--dur-instant) var(--ease-standard),background-color var(--dur-quick) var(--ease-standard),border-color var(--dur-quick) var(--ease-standard),color var(--dur-quick) var(--ease-standard)}
+  .btn:active,.preset:active,.kudos-btn:active,.icon-btn:active,.seg button:active{transform:scale(.98)}
+  .challenge-row,.friend-card,.friend-bubble,.bottomnav a,.sidebar a.navlink,.logo,.streak-pill{transition:transform var(--dur-instant) var(--ease-standard),background-color var(--dur-quick) var(--ease-standard),color var(--dur-quick) var(--ease-standard)}
+  .challenge-row:active,.friend-bubble:active,.bottomnav a:active{transform:scale(.985)}
+  .bottomnav .nav-ic{transition:background-color var(--dur-standard) var(--ease-standard),transform var(--dur-standard) var(--ease-standard)}
+  .bottomnav a.active .nav-ic{transform:translateY(-1px)}
+  .record-btn{transition:transform var(--dur-quick) var(--ease-standard),background-color var(--dur-quick) var(--ease-standard)}
+  .bottomnav a.record:active .record-btn{transform:scale(.94)}
+  @keyframes view-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .view-enter{animation:view-in var(--dur-quick) var(--ease-enter)}
+  @keyframes sheet-in{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+  @keyframes backdrop-in{from{opacity:0}to{opacity:1}}
+  .sheet-backdrop{animation:backdrop-in var(--dur-quick) var(--ease-enter)}
+  .sheet{animation:sheet-in var(--dur-standard) var(--ease-enter)}
+  .sheet-backdrop.closing{opacity:0;transition:opacity var(--dur-quick) var(--ease-exit)}
+  .sheet-backdrop.closing .sheet{transform:translateY(28px);transition:transform var(--dur-quick) var(--ease-exit)}
+  @keyframes toast-in{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+  .toast{animation:toast-in var(--dur-standard) var(--ease-enter)}
+  .toast.leaving{opacity:0;transform:translateY(6px);transition:opacity var(--dur-quick) var(--ease-exit),transform var(--dur-quick) var(--ease-exit)}
+  @keyframes flame-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.12)}}
+  .streak-pill svg{transform-origin:50% 85%}
+  .streak-pill.pulse svg{animation:flame-pulse 900ms var(--ease-standard) 2}
+  @keyframes kudos-pop{0%{transform:scale(1)}40%{transform:scale(1.18)}100%{transform:scale(1)}}
+  .kudos-btn.pop svg{animation:kudos-pop var(--dur-slow) var(--ease-standard)}
+  .kudos-btn svg{transition:fill var(--dur-quick) var(--ease-standard)}
+  @keyframes mascot-bounce{0%{transform:translateY(14px) scale(.96);opacity:0}55%{transform:translateY(-8px) scale(1.02);opacity:1}75%{transform:translateY(2px) scale(1)}100%{transform:none;opacity:1}}
+  .celebrate .mascot{animation:mascot-bounce 520ms var(--ease-enter)}
+  .friend-bubble .ring{transition:background var(--dur-standard) var(--ease-standard),transform var(--dur-quick) var(--ease-standard)}
+  .friend-bubble .fstatus{transition:color var(--dur-standard) var(--ease-standard)}
+  .progress-fill{transition:width var(--dur-slow) var(--ease-standard)}
+  .logo{min-height:44px}
+  .landing-top a.muted{display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
+  .streak-pill{text-decoration:none}
+  .streak-pill:hover{text-decoration:none;background:var(--accent-soft)}
+  /* phone landing: hero, then create account, then how it works */
+  @media(max-width:899px){
+    .landing{padding:10px 14px 44px}
+    .landing-top{padding:4px 0 14px}
+    .landing-grid{gap:16px}
+    .hero{display:contents}
+    .hero-band{order:1;padding:22px 18px;border-radius:28px}
+    .auth-card{order:2}
+    .how{order:3;gap:12px;padding:2px 4px}
+    .hero-mascot{width:86px;margin-bottom:8px}
+    .hero h1{font-size:34px}
+    .hero .lede{font-size:16.5px;margin-top:10px}
+    .type-tiles{gap:7px;margin:16px 0 2px}
+    .type-tile{padding:10px 3px;font-size:11.5px;border-radius:15px}
+    .type-tile svg{width:20px;height:20px;margin-bottom:4px}
+    .how li{font-size:15.5px;gap:12px}
+    .how .how-ic{width:36px;height:36px;border-radius:12px}
+    .auth-card{padding:22px 20px}
+  }
+  @media(max-width:360px){
+    .hero h1{font-size:31px}
+    .hero-band{padding:20px 16px}
+    .type-tile{font-size:10.5px}
+    .content{padding-left:14px;padding-right:14px}
+  }
+  /* tablet: wider content, two-column landing and cards, roomier nav */
+  @media(min-width:700px) and (max-width:1023px){
+    .content{max-width:880px;padding:26px 30px calc(var(--nav-h) + 56px + env(safe-area-inset-bottom))}
+    .topbar{padding-left:30px;padding-right:30px}
+    .bottomnav{left:50%;right:auto;transform:translateX(-50%);width:min(620px,calc(100% - 48px))}
+    .landing{max-width:920px;padding:22px 30px 60px}
+    .landing-grid{display:grid;grid-template-columns:1.05fr .95fr;align-items:start;gap:30px}
+    .hero{display:block}
+    .how{margin-top:22px}
+    .home-main .proof-card{margin:0}
+    .stat-grid{grid-template-columns:repeat(4,1fr)}
+    .preset-grid{grid-template-columns:repeat(4,1fr)}
+    .sheet{max-width:640px}
+  }
+  @media(min-width:1024px){
+    .landing{max-width:1120px}
+    .how{margin-top:24px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    :root{--dur-instant:1ms;--dur-quick:1ms;--dur-standard:1ms;--dur-slow:1ms}
+    .sk,.streak-pill.pulse svg,.kudos-btn.pop svg,.celebrate .mascot,.view-enter,.sheet,.sheet-backdrop,.toast{animation:none !important}
+    *{animation:none !important;transition:none !important;scroll-behavior:auto !important}
+  }
 </style>
 </head>
 <body>
@@ -673,6 +783,42 @@ function api(path, options) {
     });
   });
 }
+/* Per-user stale-while-revalidate cache. Repeat opens and tab taps draw
+   the last saved data instantly, then refresh quietly and redraw.
+   Keyed by user id and cleared on sign out, so accounts never see each
+   other's data. Auth responses are never cached. */
+function cacheKey(name) {
+  return me && me.user ? "om_cache_" + me.user.id + "_" + name : null;
+}
+function cacheRead(name) {
+  var key = cacheKey(name);
+  if (!key) return null;
+  try {
+    var raw = localStorage.getItem(key);
+    if (!raw) return null;
+    var entry = JSON.parse(raw);
+    if (!entry || Date.now() - entry.ts > 7 * 86400000) return null;
+    return entry;
+  } catch (e) { return null; }
+}
+function cacheWrite(name, data) {
+  var key = cacheKey(name);
+  if (!key) return;
+  try { localStorage.setItem(key, JSON.stringify({ ts: Date.now(), data: data })); } catch (e) {}
+}
+function cacheClearAll() {
+  try {
+    Object.keys(localStorage).filter(function (k) { return k.indexOf("om_cache_") === 0; })
+      .forEach(function (k) { localStorage.removeItem(k); });
+  } catch (e) {}
+}
+var staleToastShown = false;
+function noteStale(entry) {
+  if (entry && !navigator.onLine && !staleToastShown) {
+    staleToastShown = true;
+    toast("Offline. Showing your saved data.", true);
+  }
+}
 function parseTime(v) {
   if (v == null) return null;
   if (typeof v === "number") return v < 1e12 ? v * 1000 : v;
@@ -709,10 +855,16 @@ function avatarHtml(user, cls) {
   cls = cls || "";
   var name = (user && user.name) || "?";
   if (user && user.picture) {
-    return '<img class="avatar ' + cls + '" src="' + esc(user.picture) + '" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML=window.__avatarFallback(this.dataset.name,this.dataset.cls)" data-name="' + esc(name) + '" data-cls="' + cls + '">';
+    return '<img class="avatar ' + cls + '" src="' + esc(user.picture) + '" alt="" referrerpolicy="no-referrer" data-avatar-img data-name="' + esc(name) + '" data-cls="' + cls + '">';
   }
   return window.__avatarFallback(name, cls);
 }
+document.addEventListener("error", function (e) {
+  var img = e.target;
+  if (img && img.hasAttribute && img.hasAttribute("data-avatar-img")) {
+    img.outerHTML = window.__avatarFallback(img.dataset.name, img.dataset.cls);
+  }
+}, true);
 window.__avatarFallback = function (name, cls) {
   var clean = String(name || "?").trim();
   var parts = clean.split(/\\s+/);
@@ -783,8 +935,12 @@ function toast(msg, bad) {
   var el = document.createElement("div");
   el.className = "toast" + (bad ? " bad" : ""); el.setAttribute("role", "status");
   el.innerHTML = icon(bad ? "alert" : "check") + "<span>" + esc(msg) + "</span>";
+  while (box.children.length >= 2) box.firstChild.remove();
   box.appendChild(el);
-  setTimeout(function () { el.remove(); }, 4200);
+  setTimeout(function () {
+    el.classList.add("leaving");
+    setTimeout(function () { el.remove(); }, 170);
+  }, 4200);
 }
 function copyText(text, doneMsg) {
   function done() { toast(doneMsg || "Copied"); }
@@ -818,9 +974,14 @@ function openSheet(html, label) {
 }
 function sheetKeys(e) { if (e.key === "Escape") closeSheet(); }
 function closeSheet() {
-  overlay.innerHTML = "";
+  var backdrop = overlay.querySelector("[data-backdrop]");
   document.removeEventListener("keydown", sheetKeys);
   if (lastFocus && lastFocus.focus) lastFocus.focus();
+  if (!backdrop || backdrop.classList.contains("closing")) { overlay.innerHTML = ""; return; }
+  backdrop.classList.add("closing");
+  setTimeout(function () {
+    if (backdrop.parentNode === overlay) overlay.innerHTML = "";
+  }, 160);
 }
 function sheetHead(title) {
   return '<div class="sheet-head"><h2>' + esc(title) + '</h2><button class="icon-btn" data-close aria-label="Close">' + icon("x") + "</button></div>";
@@ -892,6 +1053,7 @@ function wireProofCards(root) {
       var count = Number(countEl.textContent.replace(/[^0-9]/g, "")) || 0;
       btn.setAttribute("aria-pressed", pressed ? "false" : "true");
       countEl.textContent = fmt(Math.max(0, count + (pressed ? -1 : 1)));
+      btn.classList.remove("pop"); void btn.offsetWidth; btn.classList.add("pop");
       vibrate(10);
       api("/api/proofs/" + encodeURIComponent(btn.getAttribute("data-kudos")) + "/kudos", { method: "POST", json: {} })
         .then(function (r) {
@@ -945,7 +1107,7 @@ function renderShell() {
     '<div class="faint tiny" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(me.user.email || "") + "</div></div></div></div></div></aside>" +
     '<div class="grow" style="min-width:0">' +
     '<header class="topbar"><a class="logo" href="#/home">' + logoMark() + "One More</a>" +
-    '<span class="streak-pill" aria-label="Current streak">' + flameSvg() + '<span data-streak-count>' + fmt(streak) + "</span></span>" +
+    '<a class="streak-pill" href="#/history" aria-label="Current streak, open history">' + flameSvg() + '<span data-streak-count>' + fmt(streak) + "</span></a>" +
     '<a href="#/profile" aria-label="Your profile">' + avatarHtml(me.user, "sm") + "</a></header>" +
     '<main class="content" id="view"></main></div>' +
     '<nav class="bottomnav" aria-label="Main">' + bottomLinks + "</nav></div>";
@@ -1059,13 +1221,24 @@ function memberStateHtml(c, m) {
 /* ---------- home ---------- */
 function viewHome() {
   var view = document.getElementById("view");
-  view.innerHTML = skeletonView("home");
+  var cached = cacheRead("home");
+  if (cached) {
+    summaries = cached.data.summaries; primary = cached.data.primary;
+    drawHome(cached.data.feed || [], cached.data.friends || []);
+    noteStale(cached);
+  } else {
+    view.innerHTML = skeletonView("home");
+  }
   Promise.all([refreshChallenges(), api("/api/feed").catch(function () { return { proofs: [] }; }), api("/api/friends").catch(function () { return { friends: [] }; })])
     .then(function (results) {
+      cacheWrite("home", {
+        summaries: summaries, primary: primary,
+        feed: results[1].proofs || [], friends: (results[2] && results[2].friends) || []
+      });
       if (currentRoute().name !== "home") return;
       drawHome(results[1].proofs || [], (results[2] && results[2].friends) || []);
     })
-    .catch(function (err) { if (currentRoute().name === "home") errorView(err, viewHome); });
+    .catch(function (err) { if (!cached && currentRoute().name === "home") errorView(err, viewHome); });
 }
 function drawHome(feed, friends) {
   var view = document.getElementById("view");
@@ -1084,6 +1257,15 @@ function drawHome(feed, friends) {
     api("/api/challenges/" + encodeURIComponent(c.id) + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
   }
 
+  var reminder = localStorage.getItem("om_reminder");
+  if (reminder && c && phaseOf(c) === "active") {
+    var meMember = (c.members || []).filter(function (m) { return m.isMe; })[0];
+    var nowTime = new Date().toTimeString().slice(0, 5);
+    if (meMember && !meMember.postedToday && nowTime >= reminder) {
+      main += '<div class="nudge-banner">' + icon("bell") +
+        "<span>Your reminder: today's video is not in yet. Post it before midnight.</span></div>";
+    }
+  }
   var stripFriends = (friends || []).filter(function (f) { return f.isFriend; });
   if (stripFriends.length) {
     main += '<div class="section-head"><h2>Your people</h2><a class="small" href="#/friends" style="font-weight:800">Friends</a></div>' +
@@ -1418,11 +1600,14 @@ function openJoinSheet() {
 /* ---------- friends ---------- */
 function viewFriends() {
   var view = document.getElementById("view");
-  view.innerHTML = skeletonView("list");
+  var cached = cacheRead("friends");
+  if (cached) { drawFriends(cached.data); noteStale(cached); }
+  else view.innerHTML = skeletonView("list");
   api("/api/friends").then(function (data) {
+    cacheWrite("friends", data);
     if (currentRoute().name !== "friends") return;
     drawFriends(data);
-  }).catch(function (err) { if (currentRoute().name === "friends") errorView(err, viewFriends); });
+  }).catch(function (err) { if (!cached && currentRoute().name === "friends") errorView(err, viewFriends); });
 }
 function drawFriends(data) {
   var view = document.getElementById("view");
@@ -1735,12 +1920,25 @@ function drawRecord() {
 function openCelebration(c) {
   var sheet = openSheet(
     '<div class="celebrate">' + mascotSvg() +
-    '<div class="big-day">' + fmt(c.dayNumber) + '</div><div class="day-word">day streak</div>' +
+    '<div class="big-day" data-count-up="' + c.dayNumber + '">' + fmt(c.dayNumber) + '</div><div class="day-word">day streak</div>' +
     '<p class="muted" style="margin:14px auto 4px;max-width:340px">Proof posted. Day ' + fmt(c.dayNumber) +
     " is in the bag. See you tomorrow for one more.</p>" +
     weekRowHtml(c.week) +
     '<button class="btn primary big block" id="celebrate-done" style="margin-top:22px">Back to Home</button></div>',
     "Proof posted");
+  var bigDay = sheet.querySelector("[data-count-up]");
+  if (bigDay && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    var target = Number(bigDay.getAttribute("data-count-up")) || 0;
+    var started = performance.now();
+    var stepCount = function (now) {
+      var t = Math.min(1, (now - started) / 450);
+      bigDay.textContent = fmt(Math.round(target * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) requestAnimationFrame(stepCount);
+    };
+    requestAnimationFrame(stepCount);
+  }
+  var pill = document.querySelector(".streak-pill");
+  if (pill) { pill.classList.remove("pulse"); void pill.offsetWidth; pill.classList.add("pulse"); }
   sheet.querySelector("#celebrate-done").onclick = function () {
     closeSheet();
     location.hash = "#/home";
@@ -1771,7 +1969,17 @@ function viewHistory() {
 }
 function loadHistory(challengeId) {
   var view = document.getElementById("view");
-  view.innerHTML = skeletonView("list");
+  var cached = cacheRead("history-" + challengeId);
+  if (cached) {
+    historyState.challengeId = challengeId;
+    historyState.full = cached.data.full;
+    historyState.data = cached.data.data;
+    historyState.month = (cached.data.full.today || new Date().toISOString().slice(0, 10)).slice(0, 7);
+    drawHistory();
+    noteStale(cached);
+  } else {
+    view.innerHTML = skeletonView("list");
+  }
   return Promise.all([
     api("/api/challenges/" + encodeURIComponent(challengeId)),
     api("/api/challenges/" + encodeURIComponent(challengeId) + "/history")
@@ -1782,8 +1990,9 @@ function loadHistory(challengeId) {
     historyState.data = results[1];
     var today = results[0].today || new Date().toISOString().slice(0, 10);
     historyState.month = today.slice(0, 7);
+    cacheWrite("history-" + challengeId, { full: results[0], data: results[1] });
     drawHistory();
-  }).catch(function (err) { if (currentRoute().name === "history") errorView(err, viewHistory); });
+  }).catch(function (err) { if (!cached && currentRoute().name === "history") errorView(err, viewHistory); });
 }
 function drawHistory() {
   var view = document.getElementById("view");
@@ -1897,15 +2106,23 @@ function openDaySheet(day) {
 /* ---------- profile ---------- */
 function viewProfile() {
   var view = document.getElementById("view");
-  view.innerHTML = skeletonView("list");
+  var cached = cacheRead("profile");
+  if (cached) {
+    summaries = cached.data.summaries || summaries;
+    drawProfile(cached.data.profile);
+    noteStale(cached);
+  } else {
+    view.innerHTML = skeletonView("list");
+  }
   Promise.all([
     api("/api/profile"),
     api("/api/challenges").catch(function () { return { challenges: summaries || [] }; })
   ]).then(function (results) {
-    if (currentRoute().name !== "profile") return;
     summaries = results[1].challenges || summaries;
+    cacheWrite("profile", { profile: results[0], summaries: summaries });
+    if (currentRoute().name !== "profile") return;
     drawProfile(results[0]);
-  }).catch(function (err) { if (currentRoute().name === "profile") errorView(err, viewProfile); });
+  }).catch(function (err) { if (!cached && currentRoute().name === "profile") errorView(err, viewProfile); });
 }
 function drawProfile(p) {
   var view = document.getElementById("view");
@@ -1939,7 +2156,19 @@ function drawProfile(p) {
         '<button class="btn" data-join>Join with code</button></div></div>') +
     '<div class="card flat" style="padding:8px 20px">' +
     '<a href="/privacy" class="row" style="padding:14px 0;color:var(--text);font-weight:700">Privacy<span class="grow"></span><span class="chev" style="color:var(--faint)">' + icon("chevR") + "</span></a>" +
-    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v4</span></div></div>' +
+    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v5</span></div></div>' +
+    '<div class="card"><h2>Keep the streak going</h2>' +
+    '<p class="muted small" style="margin:6px 0 14px">Small things that help on your phone.</p>' +
+    '<div class="stack" style="gap:10px">' +
+    '<button class="btn block" id="share-streak">' + icon("share", "sm") + "Share my streak card</button>" +
+    '<button class="btn block" id="install-app">' + icon("plus", "sm") + "Add One More to home screen</button>" +
+    '<div><label class="field" for="reminder-time">Remind me if I have not posted by</label>' +
+    '<input class="input" id="reminder-time" type="time" value="' + esc(localStorage.getItem("om_reminder") || "") + '">' +
+    '<p class="faint tiny" style="margin-top:6px">Saved on this phone. If you open One More after this time and have not posted, we will nudge you at the top of Home.</p></div>' +
+    "</div></div>" +
+    '<div class="card"><h2>Something broken?</h2>' +
+    '<p class="muted small" style="margin:6px 0 14px">Tell Fawaz what happened and it gets saved for him.</p>' +
+    '<button class="btn block" id="report-bug">' + icon("alert", "sm") + "Report a bug</button></div>" +
     '<button class="btn block danger" id="sign-out">' + icon("logout", "sm") + "Sign out</button></div>";
   view.querySelectorAll("svg").forEach(function (svg) {
     if (!svg.classList.contains("ic")) { svg.style.width = "22px"; svg.style.height = "22px"; svg.style.fill = "var(--accent)"; }
@@ -1947,11 +2176,19 @@ function drawProfile(p) {
   wireCreateJoin(view);
   wireInviteCard(view);
   document.getElementById("sign-out").onclick = function () {
+    cacheClearAll();
     api("/auth/logout", { method: "POST", json: {} })
       .catch(function () {})
       .then(function () { location.href = "/"; });
   };
   document.getElementById("edit-profile").onclick = function () { openEditProfileSheet(user); };
+  document.getElementById("report-bug").onclick = function () { openBugSheet("Profile"); };
+  document.getElementById("share-streak").onclick = function () { shareStreakCard(p.currentStreak || 0); };
+  document.getElementById("install-app").onclick = installApp;
+  document.getElementById("reminder-time").onchange = function (e) {
+    if (e.target.value) { localStorage.setItem("om_reminder", e.target.value); toast("Reminder saved on this phone"); }
+    else localStorage.removeItem("om_reminder");
+  };
   document.getElementById("edit-photo").onclick = function () { openEditProfileSheet(user, true); };
 }
 
@@ -2028,9 +2265,15 @@ function openEditProfileSheet(user, focusPhoto) {
     }).then(function (r) {
       me.user = r.user;
       toast("Photo updated");
+      // Keep unsaved name, username and bio edits across the reopen.
+      var draft = {
+        name: sheet.querySelector("#p-name").value,
+        username: usernameInput.value,
+        bio: sheet.querySelector("#p-bio").value
+      };
       renderShell();
       viewProfile();
-      openEditProfileSheet(r.user);
+      openEditProfileSheet(Object.assign({}, r.user, draft));
     }).catch(function (err) {
       errorBox.innerHTML = '<p class="form-err" style="margin-top:10px">' + esc(err.message) + "</p>";
     });
@@ -2041,9 +2284,14 @@ function openEditProfileSheet(user, focusPhoto) {
     api("/api/profile/avatar", { method: "DELETE" }).then(function (r) {
       me.user = r.user;
       toast("Photo removed");
+      var draft = {
+        name: sheet.querySelector("#p-name").value,
+        username: usernameInput.value,
+        bio: sheet.querySelector("#p-bio").value
+      };
       renderShell();
       viewProfile();
-      openEditProfileSheet(r.user);
+      openEditProfileSheet(Object.assign({}, r.user, draft));
     }).catch(function (err) {
       removeBtn.disabled = false;
       sheet.querySelector("#photo-error").innerHTML = '<p class="form-err" style="margin-top:10px">' + esc(err.message) + "</p>";
@@ -2223,6 +2471,107 @@ function drawChallenge(c) {
   };
   if (phase === "active") startCountdown(c.msToMidnight);
 }
+/* ---------- bug report, install, share streak, offline ---------- */
+var deferredInstall = null;
+window.addEventListener("beforeinstallprompt", function (e) {
+  e.preventDefault();
+  deferredInstall = e;
+});
+function installApp() {
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    deferredInstall.userChoice.then(function () { deferredInstall = null; });
+    return;
+  }
+  toast("Use your browser menu, then Add to Home Screen");
+}
+window.addEventListener("offline", function () {
+  toast("You are offline. Videos will not upload until you are back.", true);
+});
+window.addEventListener("online", function () { toast("Back online"); });
+function shareStreakCard(streak) {
+  var canvas = document.createElement("canvas");
+  canvas.width = 1080; canvas.height = 1080;
+  var g = canvas.getContext("2d");
+  var grad = g.createLinearGradient(0, 0, 1080, 1080);
+  grad.addColorStop(0, "#FF7A1A"); grad.addColorStop(1, "#FFC21C");
+  g.fillStyle = grad; g.fillRect(0, 0, 1080, 1080);
+  g.fillStyle = "#2B1200"; g.textAlign = "center";
+  g.font = "800 64px system-ui, sans-serif";
+  g.fillText("One More", 540, 180);
+  g.font = "900 340px system-ui, sans-serif";
+  g.fillText(String(streak), 540, 600);
+  g.font = "800 72px system-ui, sans-serif";
+  g.fillText(streak === 1 ? "day streak" : "day streak", 540, 720);
+  g.font = "600 44px system-ui, sans-serif";
+  g.fillText("No video, no day.", 540, 860);
+  canvas.toBlob(function (blob) {
+    var file = new File([blob], "one-more-streak.png", { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: "One More streak" }).catch(function () {});
+    } else {
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "one-more-streak.png";
+      a.click();
+      toast("Streak card saved");
+    }
+  }, "image/png");
+}
+function openBugSheet(screen) {
+  var screens = ["Home", "Friends", "Record", "History", "Profile", "Challenge", "Sign in", "Invite link", "Other"];
+  var sheet = openSheet(
+    sheetHead("Report a bug") +
+    '<p class="muted small" style="margin-bottom:14px">What happened? Fawaz reads these himself.</p>' +
+    '<form id="bug-form" class="form-grid" novalidate style="margin-top:0">' +
+    '<div><label class="field" for="bug-message">What happened</label>' +
+    '<textarea class="input" id="bug-message" rows="4" maxlength="2000" placeholder="I tapped Record and..."></textarea></div>' +
+    '<div><label class="field" for="bug-screen">Where were you</label>' +
+    '<select class="input" id="bug-screen">' + screens.map(function (s) {
+      return '<option' + (s === screen ? " selected" : "") + ">" + s + "</option>";
+    }).join("") + "</select></div>" +
+    '<div><label class="field" for="bug-email">Contact email (optional)</label>' +
+    '<input class="input" id="bug-email" type="email" autocomplete="email" placeholder="Only if you want a reply"></div>' +
+    '<div id="bug-error"></div><div id="bug-result"></div>' +
+    '<button type="submit" class="btn primary big block" id="bug-submit">Send report</button></form>',
+    "Report a bug");
+  sheet.querySelector("#bug-form").onsubmit = function (e) {
+    e.preventDefault();
+    var message = sheet.querySelector("#bug-message").value.trim();
+    var where = sheet.querySelector("#bug-screen").value;
+    var email = sheet.querySelector("#bug-email").value.trim();
+    var errBox = sheet.querySelector("#bug-error");
+    var resultBox = sheet.querySelector("#bug-result");
+    var btn = sheet.querySelector("#bug-submit");
+    errBox.innerHTML = ""; resultBox.innerHTML = "";
+    if (message.length < 10) {
+      errBox.innerHTML = '<p class="form-err">Tell us a bit more about what happened.</p>';
+      return;
+    }
+    btn.disabled = true; btn.textContent = "Sending...";
+    api("/api/bug-report", { method: "POST", json: {
+      message: message, screen: where, contactEmail: email || null,
+      appVersion: "One More v5", page: location.pathname + location.hash,
+      userAgent: navigator.userAgent
+    }}).then(function (r) {
+      var subject = encodeURIComponent("One More bug report: " + where);
+      var bodyText = encodeURIComponent(message + "\\n\\nScreen: " + where +
+        "\\nPage: " + location.pathname + location.hash + "\\nApp: One More v5");
+      var mailto = "mailto:fawazsibrahim@gmail.com?subject=" + subject + "&body=" + bodyText;
+      resultBox.innerHTML = '<div class="warn-box" style="margin-bottom:12px">' + icon("check") +
+        "<span>" + (r.emailed
+          ? "Sent to Fawaz. Thank you."
+          : "Saved. Tap below to also email it to Fawaz so he sees it fast.") + "</span></div>" +
+        '<a class="btn block" href="' + mailto + '">Email it to Fawaz</a>';
+      btn.textContent = "Report saved";
+      toast(r.emailed ? "Bug report sent" : "Bug report saved");
+    }).catch(function (err) {
+      btn.disabled = false; btn.textContent = "Send report";
+      errBox.innerHTML = '<p class="form-err">' + esc(err.message) + "</p>";
+    });
+  };
+}
+
 /* ---------- signed out ---------- */
 var authMode = "create";
 function renderSignedOut(invite, userInvite) {
@@ -2253,16 +2602,16 @@ function renderSignedOut(invite, userInvite) {
     '<div class="landing-grid">' + (userInvite ? userInviteHeroHtml(userInvite) : '<section class="hero"><div class="hero-band">' +
     '<div class="hero-mascot">' + mascotSvg() + "</div>") +
     (userInvite ? "" : "<h1>Keep a streak with your friends.</h1>" +
-    '<p class="lede">Challenge each other to anything in 2027. Push-ups, coding, reading, gym, whatever you two pick. Post a video as proof every night, keep the flame alive, and whoever misses a day loses.</p>') +
+    '<p class="lede">Challenge a friend to anything. Post video proof every night.</p>') +
     (userInvite ? "" : '<div class="type-tiles" aria-label="Challenge ideas">' +
       [["dumbbell","Push-ups","push-ups"],["code","Coding","coding"],["book","Reading","reading"],["target","Gym","gym"],["study","Study","studying"],["run","Running","running"],["pen","Writing","writing"],["plus","Anything","custom"]].map(function (t) {
         return '<span class="type-tile" style="' + typeStyle({ activity: t[2] }) + '">' + icon(t[0]) + t[1] + "</span>";
-      }).join("") + "</div>") +
+      }).join("") + "</div></div>") +
     (userInvite ? "" : '<ul class="how">') +
     (userInvite ? "" : '<li><span class="how-ic">' + icon("users") + "</span><span><strong>Pick your person.</strong> Start a challenge and send your friend the invite link.</span></li>") +
     (userInvite ? "" : '<li><span class="how-ic">' + icon("camera") + "</span><span><strong>Post proof every night.</strong> A short video before midnight, or the day does not count.</span></li>") +
     (userInvite ? "" : '<li><span class="how-ic">' + icon("bell") + "</span><span><strong>Nudge each other.</strong> See who has posted and who is cutting it close.</span></li>") +
-    (userInvite ? "" : '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> You pick the stake together. Loser pays it.</span></li></ul></div>") +
+    (userInvite ? "" : '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> You pick the stake together. Loser pays it.</span></li></ul>") +
     (userInvite ? "" : "</section>") +
     '<section class="card auth-card" aria-label="Create account or sign in">' +
     '<h2 id="auth-title">' + (userInvite ? "Join " + esc(firstName(userInvite.user.name)) + " on One More" : "Create your account") + "</h2>" +
@@ -2291,7 +2640,7 @@ function renderSignedOut(invite, userInvite) {
     "</div></form>" +
     '<p class="muted small" style="margin-top:16px">Forgot your password? Sign in with Google or message Fawaz. We cannot email reset links yet.</p>' +
     demo +
-    '<p class="faint tiny" style="margin-top:20px;text-align:center">Your videos are only visible to people in your challenge. <a href="/privacy">Privacy</a></p>' +
+    '<p class="faint tiny" style="margin-top:20px;text-align:center">Your videos are only visible to people in your challenge. <a href="/privacy">Privacy</a> &middot; <a href="#" id="report-bug-link">Report a bug</a></p>' +
     "</section></div></div>";
   var heroFlame = app.querySelector(".hero-flame svg");
   if (heroFlame) { heroFlame.style.width = "54px"; heroFlame.style.height = "54px"; }
@@ -2299,6 +2648,8 @@ function renderSignedOut(invite, userInvite) {
     svg.style.width = "21px"; svg.style.height = "21px"; svg.style.fill = "var(--accent)";
   });
   wireAuthForm();
+  var bugLink = document.getElementById("report-bug-link");
+  if (bugLink) bugLink.onclick = function (e) { e.preventDefault(); openBugSheet("Sign in"); };
   ["fawaz", "friend"].forEach(function (who) {
     var b = document.getElementById("demo-" + who);
     if (b) b.onclick = function () {
@@ -2487,9 +2838,8 @@ function userInviteHeroHtml(data) {
     '<div class="invite-stat"><div class="v">' + flameSvg() + fmt(data.streak || 0) + '</div><div class="t">Day streak</div></div>' +
     '<div class="invite-stat"><div class="v">' + fmt(data.challengeCount || 0) + '</div><div class="t">' +
     (data.challengeCount === 1 ? "Challenge" : "Challenges") + "</div></div></div>" +
-    '<p class="muted" style="max-width:440px;margin-top:12px">One More is a daily challenge with a friend. ' +
-    "Push-ups, coding, reading, anything you two pick. Post a video as proof every night, keep the streak alive, " +
-    "and whoever misses a day loses.</p>" +
+    '<p class="muted" style="max-width:440px;margin-top:12px">Pick a challenge together. ' +
+    "Post video proof every night. Miss a day and you lose.</p>" +
     "</div></section>";
 }
 function renderUserInvite(username) {
@@ -2544,7 +2894,10 @@ function drawUserInvite(data) {
             ? "Starts " + esc(shortDate(c.startDate)) + ". Day 1 is " + esc(owedText(c.repsToday, c)) + "."
             : "Day " + c.dayNumber + " of " + c.durationDays + ". Today: " + esc(owedText(c.repsToday, c)) + ".") +
           " " + fmt(c.memberCount) + (c.memberCount === 1 ? " person" : " people") + " in.</p></div>" +
-          '<button class="btn primary small-btn" data-join-open="' + esc(c.inviteCode) + '">Join</button></div></div>';
+          (c.inviteCode
+            ? '<button class="btn primary small-btn" data-join-open="' + esc(c.inviteCode) + '">Join</button>'
+            : '<span class="faint small" style="font-weight:700">Add ' + esc(first) + ' as a friend to join</span>') +
+          "</div></div>";
       }).join("");
   }
   view.innerHTML = '<div class="stack">' + userInviteHeroHtml(data) + actions + openHtml +
@@ -2651,11 +3004,20 @@ function renderJoin(code) {
 /* ---------- router ---------- */
 function route() {
   if (!me || !me.user) return;
+  // A signed-in user never sees the landing or create-account form.
+  // If the shell is not on screen (invite or join page), rebuild it.
+  if (!document.getElementById("view")) renderShell();
   stopCountdown();
   closeSheet();
   var r = currentRoute();
   markNav();
   window.scrollTo(0, 0);
+  var viewEl = document.getElementById("view");
+  if (viewEl) {
+    viewEl.classList.remove("view-enter");
+    void viewEl.offsetWidth;
+    viewEl.classList.add("view-enter");
+  }
   if (r.name === "friends") viewFriends();
   else if (r.name === "record") viewRecord();
   else if (r.name === "history") viewHistory();
@@ -2685,7 +3047,8 @@ function boot() {
     app.innerHTML = '<div class="landing"><div class="card error-box" style="margin-top:60px">' +
       "<h2>One More could not reach the server</h2>" +
       '<p class="muted" style="margin:10px 0 20px">Check your connection and try again.</p>' +
-      '<button class="btn primary" onclick="location.reload()">Try again</button></div></div>';
+      '<button class="btn primary" id="boot-retry">Try again</button></div></div>';
+    document.getElementById("boot-retry").onclick = function () { location.reload(); };
   });
 }
 window.addEventListener("hashchange", function () {
@@ -2755,7 +3118,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 
 <h2>Questions</h2>
 <p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
-<p class="muted" style="margin-top:34px">One More v4</p>
+<p class="muted" style="margin-top:34px">One More v5</p>
 </main>
 </body>
 </html>`;

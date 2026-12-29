@@ -18,6 +18,21 @@ import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
 const SESSION_DAYS = 30;
 const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/3gpp", "video/mpeg"];
 const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+// The declared MIME type is client-controlled, so check the file header
+// matches it before storing. MP4/MOV/M4V/3GP carry an ftyp box, WebM
+// starts with the EBML header, MPEG with a start code.
+export function videoMagicOk(type, head) {
+  const ascii = (from, to) => String.fromCharCode(...head.slice(from, to));
+  if (type === "video/webm") {
+    return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+  }
+  if (type === "video/mpeg") {
+    return head[0] === 0x00 && head[1] === 0x00 && head[2] === 0x01
+      && (head[3] === 0xba || head[3] === 0xb3);
+  }
+  return head.length >= 12 && ascii(4, 8) === "ftyp" && /^[ -~]{4}$/.test(ascii(8, 12));
+}
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // after the browser resizes to about 512px
 
 function json(data, status = 200, extraHeaders = {}) {
@@ -30,6 +45,94 @@ function json(data, status = 200, extraHeaders = {}) {
 }
 function fail(message, status = 400) {
   return json({ error: message }, status);
+}
+
+// Security headers on every response, including errors, media and range
+// replies. The CSP allows the app's own inline script and styles (single
+// file frontend), Google Identity Services script and frame, Google
+// profile photos, and same-origin/blob video. Nothing else loads.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://accounts.google.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob:",
+  "connect-src 'self' https://accounts.google.com",
+  "frame-src https://accounts.google.com",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+function withSecurity(response, request) {
+  const headers = new Headers(response.headers);
+  headers.set("content-security-policy", CSP);
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  headers.set("x-frame-options", "DENY");
+  headers.set("permissions-policy", "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()");
+  headers.set("cross-origin-opener-policy", "same-origin-allow-popups");
+  headers.set("cross-origin-resource-policy", "same-origin");
+  if (new URL(request.url).protocol === "https:") {
+    headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+function etagFor(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return `"v5-${text.length}-${h.toString(36)}"`;
+}
+function notModified(request, etag) {
+  return request.headers.get("if-none-match") === etag;
+}
+function timingSafeEqual(a, b) {
+  const left = String(a || "");
+  const right = String(b || "");
+  let diff = left.length ^ right.length;
+  const len = Math.max(left.length, right.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (left.charCodeAt(i) || 0) ^ (right.charCodeAt(i) || 0);
+  }
+  return diff === 0 && left.length > 0;
+}
+// Second CSRF layer: browsers send Origin on POSTs. When present it must
+// be this origin. Requests with no Origin or Referer (curl, tests) still
+// need the CSRF token, which a cross-site form cannot read.
+function originOk(request) {
+  const origin = request.headers.get("origin");
+  const expected = new URL(request.url).origin;
+  if (origin) return origin === expected;
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try { return new URL(referer).origin === expected; } catch { return false; }
+  }
+  return true;
+}
+class HttpError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+async function readJson(request, maxBytes = 65536) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) throw new HttpError("That request is too large.", 413);
+  const text = await request.text().catch(() => "");
+  if (text.length > maxBytes) throw new HttpError("That request is too large.", 413);
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function cleanInviteUsername(value) {
+  const username = normalizeUsername(String(value || "").slice(0, 32));
+  return validateUsername(username) ? null : username;
 }
 function randomToken(bytes = 32) {
   const buf = new Uint8Array(bytes);
@@ -65,9 +168,20 @@ async function createSession(env, request, userId) {
   const csrf = randomToken(16);
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_DAYS * 86400000);
-  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-    .bind(await sha256(token + (env.SESSION_SECRET || "")), userId, expires.toISOString(), now.toISOString())
-    .run();
+  // Rotate on every sign-in: any session this browser presented before
+  // login is killed, and expired sessions for the user are swept.
+  const presented = parseCookies(request).om_session;
+  const statements = [
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?")
+      .bind(userId, now.toISOString()),
+    env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .bind(await sha256(token + (env.SESSION_SECRET || "")), userId, expires.toISOString(), now.toISOString()),
+  ];
+  if (presented) {
+    statements.unshift(env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
+      .bind(await sha256(presented + (env.SESSION_SECRET || ""))));
+  }
+  await env.DB.batch(statements);
   return [
     cookie("om_session", token, request),
     cookie("om_csrf", csrf, request, { httpOnly: false }),
@@ -90,7 +204,7 @@ async function currentUser(env, request) {
 function csrfOk(request) {
   const cookies = parseCookies(request);
   const header = request.headers.get("x-csrf-token");
-  return Boolean(cookies.om_csrf && header && cookies.om_csrf === header);
+  return Boolean(cookies.om_csrf && header && timingSafeEqual(cookies.om_csrf, header));
 }
 
 // An uploaded photo wins, then the Google photo, then initials in the UI.
@@ -282,12 +396,15 @@ function clientIp(request) {
     || "unknown";
 }
 
-async function authRateLimited(env, email, ip) {
+async function attemptCount(env, key, ip, failuresOnly = true) {
   const since = new Date(Date.now() - AUTH_WINDOW_MS).toISOString();
   const row = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM auth_attempts WHERE email = ? AND ip = ? AND success = 0 AND created_at >= ?"
-  ).bind(email, ip, since).first();
-  return row && row.n >= AUTH_MAX_FAILURES;
+    `SELECT COUNT(*) AS n FROM auth_attempts WHERE email = ? AND ip = ? ${failuresOnly ? "AND success = 0" : ""} AND created_at >= ?`
+  ).bind(key, ip, since).first();
+  return row ? row.n : 0;
+}
+async function authRateLimited(env, email, ip) {
+  return (await attemptCount(env, email, ip)) >= AUTH_MAX_FAILURES;
 }
 
 async function recordAuthAttempt(env, email, ip, success) {
@@ -295,7 +412,7 @@ async function recordAuthAttempt(env, email, ip, success) {
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO auth_attempts (id, email, ip, created_at, success) VALUES (?, ?, ?, ?, ?)"
-    ).bind(crypto.randomUUID(), email, ip, now.toISOString(), success ? 1 : 0),
+    ).bind(crypto.randomUUID(), String(email).slice(0, 254), String(ip).slice(0, 64), now.toISOString(), success ? 1 : 0),
     // Old attempts are no use to anyone. Keep the table small.
     env.DB.prepare("DELETE FROM auth_attempts WHERE created_at < ?")
       .bind(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()),
@@ -311,6 +428,7 @@ async function startSession(env, request, userRow, status = 200, inviteUsername 
   // Signing up or signing in from someone's personal link makes you
   // friends straight away. That is the whole point of the link.
   let friendAdded = null;
+  inviteUsername = cleanInviteUsername(inviteUsername);
   if (inviteUsername) {
     const inviter = await userByUsername(env, inviteUsername);
     if (inviter && inviter.id !== userRow.id) {
@@ -323,7 +441,7 @@ async function startSession(env, request, userRow, status = 200, inviteUsername 
 }
 
 async function register(env, request) {
-  const body = await request.json().catch(() => ({}));
+  const body = await readJson(request);
   const name = String(body.name || "").trim();
   const email = normalizeEmail(body.email);
   const password = String(body.password || "");
@@ -340,11 +458,10 @@ async function register(env, request) {
 
   const existing = await userByEmail(env, email);
   if (existing) {
+    // One message for every existing-account case, so registering cannot
+    // be used to learn how an email signs in.
     await recordAuthAttempt(env, email, ip, false);
-    if (existing.google_sub && !existing.password_hash) {
-      return fail("That email already uses Google sign-in. Sign in with Google.", 409);
-    }
-    return fail("An account with that email already exists. Sign in instead.", 409);
+    return fail("An account with that email may already exist. Sign in instead.", 409);
   }
 
   const hashed = await hashPassword(password);
@@ -357,14 +474,14 @@ async function register(env, request) {
   } catch {
     // The unique email index caught a race with another sign-up.
     await recordAuthAttempt(env, email, ip, false);
-    return fail("An account with that email already exists. Sign in instead.", 409);
+    return fail("An account with that email may already exist. Sign in instead.", 409);
   }
   await recordAuthAttempt(env, email, ip, true);
   return startSession(env, request, { id, email, name, picture: null }, 201, body.inviteUsername);
 }
 
 async function passwordLogin(env, request) {
-  const body = await request.json().catch(() => ({}));
+  const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const password = String(body.password || "");
   const ip = clientIp(request);
@@ -375,9 +492,18 @@ async function passwordLogin(env, request) {
   // One plain message for every failure, so nobody can probe which
   // emails have accounts or which ones only use Google.
   const user = email ? await userByEmail(env, email) : null;
-  const ok = Boolean(user && user.password_hash) && await verifyPassword(password, {
-    hash: user.password_hash, salt: user.password_salt, iterations: user.password_iterations,
-  });
+  // Unknown email and Google-only accounts run the same PBKDF2 work
+  // against a dummy hash, so response timing does not reveal which
+  // emails have password accounts.
+  const ok = user && user.password_hash
+    ? await verifyPassword(password, {
+        hash: user.password_hash, salt: user.password_salt, iterations: user.password_iterations,
+      })
+    : await verifyPassword(password, {
+        hash: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        salt: "AAAAAAAAAAAAAAAAAAAAAA==",
+        iterations: 100000,
+      }).then(() => false);
   if (!ok) {
     if (email) await recordAuthAttempt(env, email, ip, false);
     return fail("Email or password is wrong.", 401);
@@ -401,15 +527,27 @@ async function googleLogin(env, request) {
   if (!env.GOOGLE_CLIENT_ID) {
     return fail("Google sign-in is not set up on this server yet.", 501);
   }
-  const body = await request.json().catch(() => ({}));
+  const ip = clientIp(request);
+  if (await authRateLimited(env, "google", ip)) {
+    return fail("Too many sign-in attempts. Wait 15 minutes and try again.", 429);
+  }
+  const body = await readJson(request);
+  const credential = String(body.credential || "");
+  if (!credential || credential.length > 10000) {
+    await recordAuthAttempt(env, "google", ip, false);
+    return fail("Google sign-in could not be verified. Try again.", 401);
+  }
   let claims;
   try {
-    claims = await verifyGoogleIdToken(body.credential, env.GOOGLE_CLIENT_ID);
-  } catch (err) {
-    return fail(err.message || "Google sign-in failed. Try again.", 401);
+    claims = await verifyGoogleIdToken(credential, env.GOOGLE_CLIENT_ID);
+  } catch {
+    await recordAuthAttempt(env, "google", ip, false);
+    return fail("Google sign-in could not be verified. Try again.", 401);
   }
   const email = claims.email ? normalizeEmail(claims.email) : null;
-  const fillName = claims.name && claims.name.trim() ? claims.name.trim() : null;
+  const fillName = claims.name && claims.name.trim() ? claims.name.trim().slice(0, 80) : null;
+  const googlePicture = typeof claims.picture === "string" && claims.picture.startsWith("https://")
+    ? claims.picture.slice(0, 500) : null;
 
   let user = await env.DB.prepare("SELECT * FROM users WHERE google_sub = ?").bind(claims.sub).first();
   if (!user && email) {
@@ -424,13 +562,13 @@ async function googleLogin(env, request) {
     const id = crypto.randomUUID();
     await env.DB.prepare(
       "INSERT INTO users (id, google_sub, email, name, picture, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(id, claims.sub, email, fillName || "No name", claims.picture || null, new Date().toISOString()).run();
-    user = { id, email, name: fillName || "No name", picture: claims.picture || null };
+    ).bind(id, claims.sub, email, fillName || "No name", googlePicture, new Date().toISOString()).run();
+    user = { id, email, name: fillName || "No name", picture: googlePicture };
   } else {
     // Attach the Google identity if this was a password account, fill
     // only what is missing, and lowercase the stored email.
     const name = (!user.name || user.name === "No name") && fillName ? fillName : user.name;
-    const picture = user.picture || claims.picture || null;
+    const picture = user.picture || googlePicture;
     const storedEmail = user.email ? normalizeEmail(user.email) : email;
     try {
       await env.DB.prepare(
@@ -451,7 +589,7 @@ async function googleLogin(env, request) {
 
 async function demoLogin(env, request) {
   if (env.ALLOW_DEMO_LOGIN !== "1") return fail("Demo login is off.", 404);
-  const body = await request.json().catch(() => ({}));
+  const body = await readJson(request);
   const who = body.who === "friend" ? "friend" : "fawaz";
   const id = `demo-${who}`;
   const name = who === "friend" ? "Friend" : "Fawaz";
@@ -511,11 +649,82 @@ async function api(env, request, url) {
     });
   }
 
+  if (path === "/api/bug-report" && method === "POST") {
+    if (!csrfOk(request)) return fail("Your session needs a refresh. Reload the page.", 403);
+    const body = await readJson(request);
+    const message = String(body.message || "").trim();
+    const screens = ["Home", "Friends", "Record", "History", "Profile", "Challenge", "Sign in", "Invite link", "Other"];
+    const screen = screens.includes(body.screen) ? body.screen : "Other";
+    const contactEmail = body.contactEmail ? normalizeEmail(body.contactEmail) : null;
+    if (message.length < 10) return fail("Tell us a bit more about what happened.");
+    if (message.length > 2000) return fail("That report is too long. Keep it under 2000 characters.");
+    if (contactEmail && !isValidEmail(contactEmail)) return fail("That contact email does not look right.");
+    const ip = clientIp(request);
+    const earlyViewer = await currentUser(env, request);
+    const limitKey = earlyViewer ? `bug-report:${earlyViewer.id}` : "bug-report";
+    if ((await attemptCount(env, limitKey, ip, false)) >= 5) {
+      return fail("You have sent a few reports already. Wait a bit, or email Fawaz directly.", 429);
+    }
+    const viewer = await currentUser(env, request);
+    const report = {
+      id: crypto.randomUUID(),
+      userId: viewer ? viewer.id : null,
+      username: viewer ? viewer.username || null : null,
+      screen,
+      message,
+      contactEmail,
+      appVersion: String(body.appVersion || "").slice(0, 40) || null,
+      page: String(body.page || "").slice(0, 200) || null,
+      userAgent: String(body.userAgent || request.headers.get("user-agent") || "").slice(0, 300) || null,
+      createdAt: new Date().toISOString(),
+    };
+    await recordAuthAttempt(env, limitKey, ip, true);
+    await env.DB.prepare(
+      `INSERT INTO bug_reports (id, user_id, username, screen, message, contact_email,
+       app_version, page, user_agent, emailed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    ).bind(report.id, report.userId, report.username, report.screen, report.message,
+      report.contactEmail, report.appVersion, report.page, report.userAgent, report.createdAt).run();
+    // Email is best effort and honest: only claim sent when Brevo
+    // confirms. The report is saved either way, and the UI always
+    // offers a prefilled mailto as the fallback.
+    let emailed = false;
+    if (env.BREVO_API_KEY) {
+      try {
+        const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          headers: { "content-type": "application/json", "api-key": env.BREVO_API_KEY },
+          body: JSON.stringify({
+            sender: { name: "One More", email: "fawazsibrahim@gmail.com" },
+            to: [{ email: "fawazsibrahim@gmail.com" }],
+            replyTo: contactEmail ? { email: contactEmail } : undefined,
+            subject: `One More bug report: ${screen}`,
+            textContent: [
+              `Screen: ${screen}`,
+              `From: ${report.username ? "@" + report.username : "signed out"}`,
+              contactEmail ? `Contact: ${contactEmail}` : "Contact: not given",
+              `App: ${report.appVersion || "unknown"}`,
+              `Page: ${report.page || "unknown"}`,
+              `Device: ${report.userAgent || "unknown"}`,
+              "",
+              message,
+            ].join("\n"),
+          }),
+        });
+        emailed = res.ok;
+      } catch { emailed = false; }
+      if (emailed) {
+        await env.DB.prepare("UPDATE bug_reports SET emailed = 1 WHERE id = ?").bind(report.id).run().catch(() => {});
+      }
+    }
+    return json({ ok: true, saved: true, emailed }, 201);
+  }
+
   const publicUserMatch = path.match(/^\/api\/users\/([A-Za-z0-9_]+)$/);
   if (publicUserMatch && method === "GET") {
     const profile = await userByUsername(env, publicUserMatch[1]);
     if (!profile) return fail("That person is not on One More. Check the link and try again.", 404);
     const viewer = await currentUser(env, request);
+    const viewerIsFriend = viewer ? await areFriends(env, viewer.id, profile.id) : false;
     const challengeRows = (await env.DB.prepare(
       `SELECT c.* FROM challenges c JOIN members m ON m.challenge_id = c.id
        WHERE m.user_id = ? ORDER BY c.created_at DESC`
@@ -531,7 +740,13 @@ async function api(env, request, url) {
           phase: state.phase, startDate: state.startDate, dayNumber: state.dayNumber,
           durationDays: state.durationDays, repsToday: state.repsToday,
           memberCount: state.members.length,
-          inviteCode: state.inviteCode, inviteUrl: state.inviteUrl,
+          // Invite codes are join keys. Only the owner, a friend, or an
+          // existing member sees one here. Everyone else challenges or
+          // adds the person first.
+          inviteCode: viewer && (viewer.id === profile.id || viewerIsFriend
+            || state.members.some((m) => m.userId === viewer.id)) ? state.inviteCode : null,
+          inviteUrl: viewer && (viewer.id === profile.id || viewerIsFriend
+            || state.members.some((m) => m.userId === viewer.id)) ? state.inviteUrl : null,
           viewerIsMember: viewer ? state.members.some((m) => m.userId === viewer.id) : false,
         });
       }
@@ -545,7 +760,7 @@ async function api(env, request, url) {
       challengeCount: challengeRows.length,
       openChallenges,
       isMe: Boolean(viewer && viewer.id === profile.id),
-      isFriend: viewer ? await areFriends(env, viewer.id, profile.id) : false,
+      isFriend: viewerIsFriend,
       signedIn: Boolean(viewer),
     });
   }
@@ -755,14 +970,23 @@ async function api(env, request, url) {
   }
 
   if (path === "/api/friends/add" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
+    const body = await readJson(request);
     const other = body.username
-      ? await userByUsername(env, body.username)
+      ? await userByUsername(env, cleanInviteUsername(body.username) || "")
       : body.userId
-        ? await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(String(body.userId)).first()
+        ? await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(String(body.userId).slice(0, 64)).first()
         : null;
     if (!other) return fail("That person is not on One More. Check the username and try again.", 404);
     if (other.id === user.id) return fail("You cannot add yourself.");
+    if (!body.username) {
+      // Adding by raw user id is only for people already in a challenge
+      // with you. Everyone else goes through their username or link.
+      const shared = await env.DB.prepare(
+        `SELECT 1 AS ok FROM members a JOIN members b ON b.challenge_id = a.challenge_id
+         WHERE a.user_id = ? AND b.user_id = ? LIMIT 1`
+      ).bind(user.id, other.id).first();
+      if (!shared) return fail("Add them with their username or invite link.", 403);
+    }
     const added = await addFriendship(env, user.id, other.id);
     return json({
       ok: true, alreadyFriends: !added,
@@ -829,7 +1053,7 @@ async function api(env, request, url) {
   }
 
   if (path === "/api/profile" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
+    const body = await readJson(request);
     const name = body.name === undefined ? user.name : String(body.name || "").trim();
     if (!name) return fail("Enter your name.");
     if (name.length > 80) return fail("Use a name with 80 characters or fewer.");
@@ -859,7 +1083,12 @@ async function api(env, request, url) {
   }
 
   if (path === "/api/username-available" && method === "GET") {
-    const username = normalizeUsername(url.searchParams.get("u"));
+    const key = `username:${user.id}`;
+    if ((await attemptCount(env, key, clientIp(request), false)) >= 60) {
+      return fail("Too many checks. Wait a bit and try again.", 429);
+    }
+    await recordAuthAttempt(env, key, clientIp(request), true);
+    const username = normalizeUsername(String(url.searchParams.get("u") || "").slice(0, 32));
     const usernameError = validateUsername(username);
     if (usernameError) return json({ available: false, username, error: usernameError });
     if (username === user.username) return json({ available: true, username, yours: true });
@@ -871,6 +1100,9 @@ async function api(env, request, url) {
   }
 
   if (path === "/api/profile/avatar" && method === "POST") {
+    if (Number(request.headers.get("content-length") || 0) > MAX_AVATAR_BYTES + 65536) {
+      return fail("That photo is over 2MB. Pick a smaller one.", 413);
+    }
     const form = await request.formData().catch(() => null);
     const file = form && form.get("photo");
     if (!file || typeof file === "string") return fail("Pick a photo first.");
@@ -929,19 +1161,29 @@ async function api(env, request, url) {
   }
 
   if (path === "/api/challenges" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
+    const body = await readJson(request);
     const name = String(body.name || "").trim().slice(0, 80);
     const activity = String(body.activity || body.exercise || "push-ups").trim().slice(0, 40) || "push-ups";
     const unit = String(body.unit || activity).trim().slice(0, 30) || activity;
     const exercise = activity; // legacy column stays in sync
     const startDate = String(body.startDate || "2027-01-01");
-    const startReps = Math.min(100000, Math.max(1, Math.round(Number(body.startReps) || 1)));
-    const dailyIncrease = Math.min(10000, Math.max(0, Math.round(Number(body.dailyIncrease ?? 1))));
-    const durationDays = Math.min(365, Math.max(1, Math.round(Number(body.durationDays) || DURATION_DAYS)));
+    const rawStart = Number(body.startReps ?? 1);
+    const rawIncrease = Number(body.dailyIncrease ?? 1);
+    const rawDuration = Number(body.durationDays ?? DURATION_DAYS);
+    if (![rawStart, rawIncrease, rawDuration].every(Number.isFinite)) {
+      return fail("Those numbers do not look right. Check them and try again.");
+    }
+    const startReps = Math.min(100000, Math.max(1, Math.round(rawStart)));
+    const dailyIncrease = Math.min(10000, Math.max(0, Math.round(rawIncrease)));
+    const durationDays = Math.min(365, Math.max(1, Math.round(rawDuration)));
     const stake = String(body.stake || "Loser buys dinner, winner picks the place").trim().slice(0, 140);
-    const timezone = String(body.timezone || "Africa/Lagos");
+    const timezone = String(body.timezone || "Africa/Lagos").slice(0, 64);
     if (!name) return fail("Give the challenge a name.");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return fail("Pick a start date.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)
+      || Number.isNaN(Date.parse(`${startDate}T00:00:00Z`))
+      || new Date(`${startDate}T00:00:00Z`).toISOString().slice(0, 10) !== startDate) {
+      return fail("Pick a start date.");
+    }
     try { new Intl.DateTimeFormat("en", { timeZone: timezone }); }
     catch { return fail("That timezone is not valid."); }
 
@@ -957,7 +1199,7 @@ async function api(env, request, url) {
     let opponent = null;
     if (body.opponentUserId) {
       opponent = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
-        .bind(String(body.opponentUserId)).first();
+        .bind(String(body.opponentUserId).slice(0, 64)).first();
       if (!opponent) return fail("That friend is not on One More anymore.", 404);
       if (opponent.id === user.id) return fail("Pick someone else to challenge.");
       if (!(await areFriends(env, user.id, opponent.id))) {
@@ -987,8 +1229,11 @@ async function api(env, request, url) {
   }
 
   if (path === "/api/challenges/join" && method === "POST") {
-    const body = await request.json().catch(() => ({}));
+    const body = await readJson(request);
     const code = String(body.code || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,12}$/.test(code)) {
+      return fail("That invite code does not exist. Check it and try again.", 404);
+    }
     const challenge = await env.DB.prepare("SELECT id FROM challenges WHERE invite_code = ?").bind(code).first();
     if (!challenge) return fail("That invite code does not exist. Check it and try again.", 404);
     const existingMembers = (await env.DB.prepare(
@@ -1095,6 +1340,9 @@ async function api(env, request, url) {
       const meMember = state.members.find((m) => m.isMe);
       if (meMember && meMember.out) return fail("You are out of this challenge. Start a rematch instead.", 403);
 
+      if (Number(request.headers.get("content-length") || 0) > MAX_VIDEO_BYTES + 65536) {
+        return fail("That video is over 20MB. Record a shorter one or lower the camera quality.", 413);
+      }
       const form = await request.formData().catch(() => null);
       const file = form && form.get("video");
       if (!file || typeof file === "string") return fail("Pick a video first.");
@@ -1109,8 +1357,12 @@ async function api(env, request, url) {
         "SELECT id, video_key FROM proofs WHERE challenge_id = ? AND user_id = ? AND day_date = ?"
       ).bind(challenge.id, user.id, today).first();
 
+      const bytes = await file.arrayBuffer();
+      if (!videoMagicOk(file.type, new Uint8Array(bytes.slice(0, 16)))) {
+        return fail("That file is not a real video. Pick another.");
+      }
       const key = `proof/${challenge.id}/${user.id}/${today}-${randomToken(6)}`;
-      await storage.put(key, await file.arrayBuffer(), file.type);
+      await storage.put(key, bytes, file.type);
       const now = new Date().toISOString();
       if (existing) {
         await env.DB.prepare(
@@ -1128,10 +1380,15 @@ async function api(env, request, url) {
     }
 
     if (sub === "/nudge" && method === "POST") {
-      const body = await request.json().catch(() => ({}));
-      const toUserId = String(body.toUserId || "");
+      const body = await readJson(request);
+      const toUserId = String(body.toUserId || "").slice(0, 64);
       if (toUserId === user.id) return fail("You cannot nudge yourself.");
       if (!(await isMember(env, challenge.id, toUserId))) return fail("That person is not in this challenge.", 404);
+      const recent = await env.DB.prepare(
+        `SELECT 1 AS ok FROM nudges WHERE challenge_id = ? AND from_user = ? AND to_user = ?
+         AND created_at >= ? LIMIT 1`
+      ).bind(challenge.id, user.id, toUserId, new Date(Date.now() - 60 * 60 * 1000).toISOString()).first();
+      if (recent) return json({ ok: true, alreadyNudged: true });
       await env.DB.prepare(
         "INSERT INTO nudges (id, challenge_id, from_user, to_user, created_at) VALUES (?, ?, ?, ?, ?)"
       ).bind(crypto.randomUUID(), challenge.id, user.id, toUserId, new Date().toISOString()).run();
@@ -1148,7 +1405,7 @@ async function api(env, request, url) {
     if (sub === "/restaurant" && method === "POST") {
       const state = await challengeState(env, challenge, user, url.origin);
       if (state.winner !== user.id) return fail("Only the winner picks the place.", 403);
-      const body = await request.json().catch(() => ({}));
+      const body = await readJson(request);
       const restaurant = String(body.restaurant || "").trim().slice(0, 80);
       if (!restaurant) return fail("Name the restaurant.");
       await env.DB.prepare("UPDATE challenges SET restaurant = ? WHERE id = ?").bind(restaurant, challenge.id).run();
@@ -1189,7 +1446,8 @@ async function api(env, request, url) {
     if (!stored) return fail("Video not found.", 404);
     const total = stored.body.byteLength;
     const headers = {
-      "content-type": proof.content_type,
+      "content-type": VIDEO_TYPES.includes(proof.content_type) ? proof.content_type : "application/octet-stream",
+      "content-disposition": "inline; filename=\"proof-video\"",
       "cache-control": "private, max-age=3600",
       "accept-ranges": "bytes",
     };
@@ -1219,46 +1477,56 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
+      if (request.method !== "GET" && request.method !== "HEAD" && !originOk(request)) {
+        return withSecurity(fail("That request came from somewhere else. Reload the page.", 403), request);
+      }
       if (path === "/auth/google" && request.method === "POST") {
-        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
-        return googleLogin(env, request);
+        if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
+        return withSecurity(await googleLogin(env, request), request);
       }
       if (path === "/auth/register" && request.method === "POST") {
-        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
-        return register(env, request);
+        if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
+        return withSecurity(await register(env, request), request);
       }
       if (path === "/auth/login" && request.method === "POST") {
-        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
-        return passwordLogin(env, request);
+        if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
+        return withSecurity(await passwordLogin(env, request), request);
       }
       if (path === "/auth/demo" && request.method === "POST") {
-        if (!csrfOk(request)) return fail("Reload the page and try again.", 403);
-        return demoLogin(env, request);
+        if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
+        return withSecurity(await demoLogin(env, request), request);
       }
       if (path === "/auth/logout" && request.method === "POST") {
+        if (!csrfOk(request)) {
+          return withSecurity(fail("Reload the page and try again.", 403), request);
+        }
         const token = parseCookies(request).om_session;
         if (token) {
           await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
             .bind(await sha256(token + (env.SESSION_SECRET || ""))).run();
         }
-        return json({ ok: true }, 200, {
-          "set-cookie": cookie("om_session", "", request, { maxAge: 0 }),
-        });
+        return withSecurity(json({ ok: true }, 200, {
+          "set-cookie": [
+            cookie("om_session", "", request, { maxAge: 0 }),
+            cookie("om_csrf", "", request, { maxAge: 0, httpOnly: false }),
+          ],
+        }), request);
       }
-      if (path.startsWith("/api/")) return api(env, request, url);
+      if (path.startsWith("/api/")) return withSecurity(await api(env, request, url), request);
       const avatarMatch = path.match(/^\/avatars\/([A-Za-z0-9-]+)$/);
       if (avatarMatch && request.method === "GET") {
         const row = await env.DB.prepare("SELECT avatar_key FROM users WHERE id = ?")
           .bind(avatarMatch[1]).first();
-        if (!row || !row.avatar_key) return fail("Photo not found.", 404);
+        if (!row || !row.avatar_key) return withSecurity(fail("Photo not found.", 404), request);
         const stored = await new KvVideoStorage(env.VIDEOS).get(row.avatar_key);
-        if (!stored) return fail("Photo not found.", 404);
-        return new Response(stored.body, {
+        if (!stored) return withSecurity(fail("Photo not found.", 404), request);
+        return withSecurity(new Response(stored.body, {
           headers: {
-            "content-type": stored.contentType || "image/jpeg",
+            "content-type": AVATAR_TYPES.includes(stored.contentType) ? stored.contentType : "image/jpeg",
+            "content-disposition": "inline; filename=\"photo\"",
             "cache-control": "public, max-age=31536000, immutable",
           },
-        });
+        }), request);
       }
       const userPageMatch = path.match(/^\/u\/([A-Za-z0-9_]+)$/);
       if (userPageMatch && request.method === "GET") {
@@ -1269,10 +1537,10 @@ export default {
         if (!profile) {
           const notFound = HTML
             .replace("<title>One More</title>", "<title>Not found - One More</title>");
-          return new Response(notFound, {
+          return withSecurity(new Response(notFound, {
             status: 404,
             headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
-          });
+          }), request);
         }
         const first = String(profile.name || "").trim().split(/\s+/)[0] || profile.name;
         const title = `${first} wants to challenge you on One More`;
@@ -1300,35 +1568,42 @@ export default {
             '<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every night. No video, no day.">',
             `<meta name="description" content="${escHtml(description)}">\n${og}`
           );
-        return new Response(page, {
+        return withSecurity(new Response(page, {
           headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
-        });
+        }), request);
       }
       if (path === "/privacy") {
-        return new Response(PRIVACY_HTML, {
+        return withSecurity(new Response(PRIVACY_HTML, {
           headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" },
-        });
+        }), request);
       }
       if (path === "/manifest.webmanifest") {
-        return new Response(MANIFEST, { headers: { "content-type": "application/manifest+json" } });
+        return withSecurity(new Response(MANIFEST, { headers: { "content-type": "application/manifest+json", "cache-control": "public, max-age=86400" } }), request);
       }
       if (path === "/icon.svg") {
-        return new Response(ICON_SVG, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
+        return withSecurity(new Response(ICON_SVG, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=31536000, immutable" } }), request);
       }
       if (path === "/icon-192.png" || path === "/icon-512.png") {
         const b64 = path === "/icon-192.png" ? ICON_192_PNG_B64 : ICON_512_PNG_B64;
         const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-        return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+        return withSecurity(new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "public, max-age=31536000, immutable" } }), request);
       }
       if (path === "/sw.js") {
-        return new Response(SERVICE_WORKER, { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } });
+        return withSecurity(new Response(SERVICE_WORKER, { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } }), request);
       }
-      return new Response(HTML, {
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
-      });
+      const htmlEtag = etagFor(HTML);
+      if (notModified(request, htmlEtag)) {
+        return withSecurity(new Response(null, { status: 304, headers: { etag: htmlEtag, "cache-control": "no-cache" } }), request);
+      }
+      return withSecurity(new Response(HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", etag: htmlEtag },
+      }), request);
     } catch (err) {
+      if (err instanceof HttpError) {
+        return withSecurity(fail(err.message, err.status), request);
+      }
       console.error(err);
-      return fail("Something went wrong on the server. Try again.", 500);
+      return withSecurity(fail("Something went wrong on the server. Try again.", 500), request);
     }
   },
 };

@@ -10,9 +10,9 @@
     "db:migrate:remote": "wrangler d1 migrations apply one-more-db --remote",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --local --port 8787",
-    "test": "node --test test/logic.test.js test/google-auth.test.js test/password.test.js test/profile.test.js test/ui-v4.test.js",
+    "test": "node --test test/logic.test.js test/google-auth.test.js test/password.test.js test/profile.test.js test/ui-v4.test.js test/security.test.js",
     "test:e2e": "node test/e2e.mjs"
   },
   "type": "module",
-  "version": "4.0.0"
+  "version": "5.0.0"
 }

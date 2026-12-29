@@ -212,7 +212,7 @@ r = await carol.json("/auth/register", {
   method: "POST", json: { name: "Alice Two", email: aliceEmail, password: "another password 1" },
 });
 check("duplicate email is 409", r.res.status === 409
-  && r.data.error === "An account with that email already exists. Sign in instead.", JSON.stringify(r.data));
+  && r.data.error === "An account with that email may already exist. Sign in instead.", JSON.stringify(r.data));
 
 // Sign out, wrong password, unknown email, then sign back in.
 r = await alice.json("/auth/logout", { method: "POST" });
@@ -510,4 +510,163 @@ r = await dana.json("/api/profile/avatar", { method: "DELETE" });
 check("avatar remove", r.res.ok && r.data.user.hasUploadedPhoto === false
   && !String(r.data.user.picture || "").startsWith("/avatars/"), JSON.stringify(r.data));
 
-console.log(`\nAll ${passed} e2e checks passed including v3.`);
+// ---- v5: security hardening ----
+let hres = await fetch(base + "/");
+check("homepage has CSP", (hres.headers.get("content-security-policy") || "").includes("frame-ancestors 'none'")
+  && (hres.headers.get("content-security-policy") || "").includes("accounts.google.com"));
+check("homepage has nosniff and referrer policy", hres.headers.get("x-content-type-options") === "nosniff"
+  && Boolean(hres.headers.get("referrer-policy")));
+check("homepage has frame and permissions policy", hres.headers.get("x-frame-options") === "DENY"
+  && (hres.headers.get("permissions-policy") || "").includes("camera=(self)"));
+const homeHtml = await hres.text();
+check("landing copy is short", homeHtml.includes("Challenge a friend to anything. Post video proof every night."));
+check("no inline event handlers in page", !/onerror=|onclick=/.test(homeHtml));
+hres = await fetch(base + "/privacy");
+check("privacy has security headers", hres.headers.get("x-content-type-options") === "nosniff"
+  && Boolean(hres.headers.get("content-security-policy")));
+hres = await fetch(base + "/icon.svg");
+check("icon has security headers", hres.headers.get("x-content-type-options") === "nosniff");
+r = await dana.json("/api/me");
+check("api has security headers", r.res.headers.get("x-content-type-options") === "nosniff"
+  && Boolean(r.res.headers.get("content-security-policy")));
+
+// Cross-origin write is refused even with a valid session and CSRF token.
+r = await dana.json(`/api/challenges/${codingId}/nudge`, {
+  method: "POST", json: { toUserId: fayRow.userId },
+  headers: { origin: "https://evil.example" },
+});
+check("bad Origin write refused", r.res.status === 403, JSON.stringify(r.data));
+
+// Public profile leaks no email and no invite code to outsiders.
+const outsider = client();
+await outsider.json("/api/me");
+r = await outsider.json(`/api/users/${danaName}`);
+check("public profile has no email", r.res.ok && !("email" in r.data.user), JSON.stringify(r.data.user));
+check("signed-out profile hides invite codes",
+  r.data.openChallenges.every((c) => c.inviteCode === null && c.inviteUrl === null), JSON.stringify(r.data.openChallenges));
+r = await eli.json(`/api/users/${danaName}`);
+check("stranger profile hides invite codes",
+  r.data.openChallenges.every((c) => c.inviteCode === null), JSON.stringify(r.data.openChallenges));
+r = await fay.json(`/api/users/${danaName}`);
+check("friend profile shows invite codes",
+  r.data.openChallenges.some((c) => typeof c.inviteCode === "string"), JSON.stringify(r.data.openChallenges));
+
+// Adding a stranger by raw user id is refused.
+const danaRow = (await fay.json("/api/friends")).data.friends.find((f) => f.username === danaName);
+r = await eli.json("/api/friends/add", { method: "POST", json: { userId: danaRow.userId } });
+check("friend add by id for stranger refused", r.res.status === 403, JSON.stringify(r.data));
+
+// IDOR: Eli is not in the coding challenge.
+for (const [label, path, opts] of [
+  ["history", `/api/challenges/${codingId}/history`, {}],
+  ["kudos", `/api/proofs/${danaCodingProof}/kudos`, { method: "POST", json: {} }],
+  ["nudge", `/api/challenges/${codingId}/nudge`, { method: "POST", json: { toUserId: fayRow.userId } }],
+  ["restaurant", `/api/challenges/${codingId}/restaurant`, { method: "POST", json: { restaurant: "X" } }],
+  ["rematch", `/api/challenges/${codingId}/rematch`, { method: "POST", json: {} }],
+  ["video", `/api/proofs/${danaCodingProof}/video`, {}],
+]) {
+  r = await eli.json(path, opts);
+  check(`non-member ${label} is 404`, r.res.status === 404, `${label} ${r.res.status}`);
+}
+
+// Invite accept/decline only by the invited person.
+r = await dana.json("/api/challenges", {
+  method: "POST",
+  json: { name: "Decline me", activity: "reading", unit: "pages", startDate: todayLagos,
+    startReps: 5, dailyIncrease: 1, durationDays: 7, timezone: "Africa/Lagos", opponentUserId: fayRow.userId },
+});
+check("decline-flow challenge created", r.res.status === 201, JSON.stringify(r.data));
+r = await fay.json("/api/friends");
+const declineInvite = r.data.pendingInvites.find((i) => i.challengeName === "Decline me");
+r = await eli.json(`/api/challenge-invites/${declineInvite.id}/accept`, { method: "POST", json: {} });
+check("wrong user cannot accept invite", r.res.status === 404);
+r = await fay.json(`/api/challenge-invites/${declineInvite.id}/decline`, { method: "POST", json: {} });
+check("invited user can decline", r.res.ok && r.data.declined === true);
+
+// Upload magic bytes: text dressed as mp4, and a fake avatar.
+const fakeForm = new FormData();
+fakeForm.append("video", new Blob(["<script>alert(1)</script>"], { type: "video/mp4" }), "proof.mp4");
+r = await dana.json(`/api/challenges/${codingId}/proof`, { method: "POST", body: fakeForm });
+check("fake video magic bytes refused", r.res.status === 400, JSON.stringify(r.data));
+const fakeAvatar = new FormData();
+fakeAvatar.append("photo", new Blob(["<svg onload=alert(1)>"], { type: "image/png" }), "x.png");
+r = await eli.json("/api/profile/avatar", { method: "POST", body: fakeAvatar });
+check("fake avatar magic bytes refused", r.res.status === 400, JSON.stringify(r.data));
+
+// Nudge cooldown.
+r = await dana.json(`/api/challenges/${codingId}/nudge`, { method: "POST", json: { toUserId: fayRow.userId } });
+check("first nudge ok", r.res.ok);
+r = await dana.json(`/api/challenges/${codingId}/nudge`, { method: "POST", json: { toUserId: fayRow.userId } });
+check("second nudge cooled down", r.res.ok && r.data.alreadyNudged === true, JSON.stringify(r.data));
+
+// Input validation.
+r = await dana.json("/api/challenges", { method: "POST", json: {
+  name: "Bad date", activity: "coding", unit: "minutes", startDate: "2027-02-99",
+  startReps: 1, dailyIncrease: 1, durationDays: 7, timezone: "Africa/Lagos" } });
+check("impossible start date refused", r.res.status === 400);
+r = await dana.json("/api/challenges", { method: "POST", json: {
+  name: "Bad numbers", activity: "coding", unit: "minutes", startDate: todayLagos,
+  startReps: "lots", dailyIncrease: 1, durationDays: 7, timezone: "Africa/Lagos" } });
+check("non-numeric reps refused", r.res.status === 400);
+r = await dana.json("/api/challenges/join", { method: "POST", json: { code: "../../etc" } });
+check("junk invite code refused", r.res.status === 404);
+r = await dana.json("/api/profile", { method: "POST", json: { name: "x".repeat(5000), bio: "y".repeat(70000) } });
+check("oversized JSON refused", r.res.status === 413, String(r.res.status));
+
+// Range requests: suffix works, impossible range is 416 with headers.
+vres = await fay.req(`/api/proofs/${danaCodingProof}/video`, { headers: { range: "bytes=-50" } });
+check("suffix range returns last bytes", vres.status === 206 && (await vres.arrayBuffer()).byteLength === 50);
+check("video served inline with nosniff", (vres.headers.get("content-disposition") || "").startsWith("inline")
+  && vres.headers.get("x-content-type-options") === "nosniff");
+vres = await fay.req(`/api/proofs/${danaCodingProof}/video`, { headers: { range: "bytes=999999-" } });
+check("impossible range is 416", vres.status === 416 && vres.headers.get("x-content-type-options") === "nosniff");
+
+// Username availability is rate limited.
+let limited = false;
+for (let i = 0; i < 70; i++) {
+  r = await eli.json(`/api/username-available?u=probe${i}`);
+  if (r.res.status === 429) { limited = true; break; }
+}
+check("username checks rate limited", limited);
+
+// ---- v5.1: bug report ----
+const reporter = client();
+await reporter.json("/api/me");
+r = await reporter.json("/api/bug-report", { method: "POST", json: { message: "short", screen: "Home" } });
+check("bug report too short refused", r.res.status === 400);
+r = await reporter.json("/api/bug-report", { method: "POST", json: {
+  message: "Record button did nothing on my phone", screen: "Record",
+  contactEmail: "not-an-email" } });
+check("bug report bad contact email refused", r.res.status === 400);
+r = await reporter.json("/api/bug-report", { method: "POST", json: {
+  message: "Record button did nothing on my phone <script>alert(1)</script>", screen: "Record",
+  contactEmail: "reporter@example.com", appVersion: "One More v5", page: "/#/record" } });
+check("bug report saved, honestly not emailed without key",
+  r.res.status === 201 && r.data.saved === true && r.data.emailed === false, JSON.stringify(r.data));
+let bugLimited = false;
+for (let i = 0; i < 6; i++) {
+  r = await reporter.json("/api/bug-report", { method: "POST", json: {
+    message: "Another report about the same thing", screen: "Home" } });
+  if (r.res.status === 429) { bugLimited = true; break; }
+}
+check("bug reports rate limited", bugLimited);
+r = await dana.json("/api/bug-report", { method: "POST", json: {
+  message: "History calendar arrow jumped two months", screen: "History" } });
+check("signed-in bug report saved", r.res.status === 201 && r.data.saved === true);
+
+// Cache headers: api no-store, html etag revalidate.
+hres = await fetch(base + "/api/me");
+check("api responses no-store", (hres.headers.get("cache-control") || "").includes("no-store"));
+hres = await fetch(base + "/");
+const etag = hres.headers.get("etag");
+check("html has etag and no-cache", Boolean(etag) && (hres.headers.get("cache-control") || "").includes("no-cache"));
+hres = await fetch(base + "/", { headers: { "if-none-match": etag } });
+check("html conditional request 304", hres.status === 304);
+hres = await fetch(base + "/icon.svg");
+check("icon long immutable cache", (hres.headers.get("cache-control") || "").includes("immutable"));
+hres = await fetch(base + "/sw.js");
+const swText = await hres.text();
+check("service worker precaches shell, skips api", swText.includes("addAll(SHELL)")
+  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v7"));
+
+console.log(`\nAll ${passed} e2e checks passed including bug report and caching.`);
