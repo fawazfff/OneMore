@@ -1,5 +1,5 @@
 {
-  "description": "One More: a 365 day challenge with your best friend. Video proof every night. No video, no day.",
+  "description": "One More: keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.",
   "devDependencies": {
     "wrangler": "^4.0.0"
   },
@@ -10,9 +10,9 @@
     "db:migrate:remote": "wrangler d1 migrations apply one-more-db --remote",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --local --port 8787",
-    "test": "node --test test/logic.test.js test/google-auth.test.js test/password.test.js test/profile.test.js test/ui-v4.test.js test/security.test.js test/reset.test.js",
+    "test": "node --test test/logic.test.js test/google-auth.test.js test/password.test.js test/profile.test.js test/ui-v4.test.js test/security.test.js test/reset.test.js test/push.test.js",
     "test:e2e": "node test/e2e.mjs"
   },
   "type": "module",
-  "version": "6.1.0"
+  "version": "6.2.0"
 }

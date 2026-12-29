@@ -84,7 +84,16 @@ Every response, including errors, videos and range replies, carries:
 
 - Password reset depends on Brevo email delivery. If Brevo is down the
   answer stays generic and no code arrives; Google sign-in still works.
-- There are no push or email notifications. Nudges show on next visit.
+- Push notifications use Web Push with VAPID. The private key is only
+  a Cloudflare secret, never in this repo. Subscription endpoints are
+  accepted only for known push services (Google, Mozilla, Apple,
+  Microsoft), so the Worker cannot be pointed at arbitrary addresses.
+  Payloads are encrypted (RFC 8291) and minimal: a first name and a
+  screen to open, never chat text, notes or emails. Sends are deduped
+  and capped in the database, quiet hours are respected, dead
+  endpoints are deleted, turning notifications off deletes the
+  subscriptions, and signing out deletes that device. On iPhone,
+  notifications only work from the installed home screen app.
 - Videos live in Cloudflare KV: 20MB per video, 1GB total on the free
   tier. Two people posting daily will outgrow that during a year. The
   fix is enabling R2, which needs a payment method, and swapping the

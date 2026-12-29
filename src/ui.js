@@ -6,7 +6,7 @@
 export const MANIFEST = JSON.stringify({
   name: "One More",
   short_name: "One More",
-  description: "Keep a streak with your friends. Any challenge, video proof every day. No video, no day.",
+  description: "Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.",
   start_url: "/",
   display: "standalone",
   background_color: "#FFF6E9",
@@ -29,7 +29,7 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 <circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></g></svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v9";
+const CACHE = "one-more-v10";
 const SHELL = ["/", "/icon.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -69,6 +69,37 @@ self.addEventListener("fetch", (e) => {
     }).catch(() => caches.match(e.request).then((hit) => hit || caches.match("/")))
   );
 });
+
+self.addEventListener("push", (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch (err) { data = {}; }
+  const title = data.title || "One More";
+  const options = {
+    body: data.body || "Open One More to see what is new.",
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
+    tag: data.tag || "one-more",
+    renotify: Boolean(data.tag),
+    data: { url: data.url || "/#/home" }
+  };
+  e.waitUntil(self.registration.showNotification(title, options));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const target = (e.notification.data && e.notification.data.url) || "/#/home";
+  e.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        const url = new URL(client.url);
+        if (url.origin === self.location.origin && "focus" in client) {
+          if ("navigate" in client) client.navigate(target).catch(() => {});
+          return client.focus();
+        }
+      }
+      return clients.openWindow(target);
+    })
+  );
+});
 `;
 
 export const HTML = `<!DOCTYPE html>
@@ -77,7 +108,7 @@ export const HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>One More</title>
-<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every day. No video, no day.">
+<meta name="description" content="Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.">
 <meta name="theme-color" content="#FF8A1E">
 <link rel="preconnect" href="https://accounts.google.com">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -172,6 +203,11 @@ export const HTML = `<!DOCTYPE html>
   .btn.small-btn{min-height:40px;padding:8px 14px;font-size:14px;border-radius:11px}
   .btn:disabled{opacity:.45;cursor:default}
   .btn.danger{color:var(--bad)}
+  .switch{position:relative;width:58px;height:34px;flex:none;border-radius:999px;background:var(--surface-3);border:1.5px solid var(--line);transition:background-color var(--dur-quick,150ms)}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:var(--shadow-sm);transition:transform var(--dur-quick,150ms)}
+  .switch[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+  .switch[aria-checked="true"]::after{transform:translateX(24px)}
+  .switch:disabled{opacity:.45;cursor:default}
   .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);flex:none}
   .icon-btn:hover{color:var(--text)}
   .chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;padding:5px 11px;border-radius:999px;font-size:13px;font-weight:700;background:var(--surface-2);border:1px solid var(--line);color:var(--muted)}
@@ -939,10 +975,10 @@ function inviteCardHtml() {
   var url = myInviteUrl();
   if (!url) return "";
   var wa = "https://wa.me/?text=" + encodeURIComponent(
-    "I want to challenge you on One More. Pick a challenge with me, post video proof every day, keep the streak alive: " + url);
+    "I want to challenge you on One More. Pick a challenge with me, post a short clip every day, keep the streak alive: " + url);
   return '<section class="invite-card"><div class="row"><span style="color:var(--accent-2);display:flex">' + icon("userPlus", "lg") + "</span>" +
-    '<div class="grow"><h2>Your invite link</h2>' +
-    '<p class="muted small" style="margin-top:3px">Send this to a friend. They make an account, you become friends, and you can challenge each other.</p></div></div>' +
+    '<div class="grow"><h2>Send this to one friend</h2>' +
+    '<p class="muted small" style="margin-top:3px">Your invite link. They make an account, you become friends, and you can challenge each other.</p></div></div>' +
     '<div class="copy-row"><input class="input" readonly value="' + esc(url) + '" aria-label="Your invite link" data-my-invite-input></div>' +
     '<div class="share-row">' +
     '<button class="btn primary" data-copy-my-invite>' + icon("copy", "sm") + "Copy link</button>" +
@@ -955,7 +991,7 @@ function wireInviteCard(root) {
   });
   (root || document).querySelectorAll("[data-share-my-invite]").forEach(function (btn) {
     btn.onclick = function () {
-      shareInvite(myInviteUrl(), "I want to challenge you on One More. Post video proof every day and keep the streak alive.");
+      shareInvite(myInviteUrl(), "I want to challenge you on One More. Post a short clip every day and keep the streak alive.");
     };
   });
 }
@@ -1346,7 +1382,7 @@ function drawHome(feed, friends) {
   }
   if (c && c.solo && phaseOf(c) === "active") {
     main += '<div class="nudge-banner">' + icon("users") +
-      "<span>It is just you in this challenge, so your proof counts when you post. Invite someone to hold you accountable.</span></div>";
+      "<span>It is just you in this challenge, so your proof counts when you post. Send this to one friend to hold you accountable.</span></div>";
   }
   var stripFriends = (friends || []).filter(function (f) { return f.isFriend; });
   if (stripFriends.length) {
@@ -1360,8 +1396,8 @@ function drawHome(feed, friends) {
   }
   if (!summaries || !summaries.length) {
     main += '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
-      "<h2>Invite a friend to start your streak</h2>" +
-      '<p class="muted" style="margin:10px auto 6px;max-width:420px">It takes two of you. You post proof every day, you approve each other, the streak grows.</p>' +
+      "<h2>Send this to one friend to start your streak</h2>" +
+      '<p class="muted" style="margin:10px auto 6px;max-width:420px">It takes two of you. You each post a short clip every day, approve each other, and the streak grows.</p>' +
       '<p class="faint small" style="margin-bottom:18px">Your streak is 0 for now. That changes on day 1.</p>' +
       inviteCardHtml() +
       '<div class="two-actions" style="max-width:440px;margin:18px auto 0">' +
@@ -1399,7 +1435,7 @@ function drawHome(feed, friends) {
   var rail = "";
   if (c) {
     rail = '<aside class="rail" aria-label="Streak and invite">' + streakCardHtml(c, true) +
-      '<div class="card"><h3>Invite your friend</h3>' +
+      '<div class="card"><h3>Send this to one friend</h3>' +
       '<p class="muted small" style="margin:8px 0 4px">Send the link. They sign in and they are in.</p>' +
       '<p class="invite-code-big" style="font-size:22px">' + esc(c.inviteCode) + "</p>" +
       '<div class="copy-row"><input class="input" readonly value="' + esc(c.inviteUrl) + '" aria-label="Invite link" data-invite-input>' +
@@ -1637,7 +1673,7 @@ function openCreateSheet(opponent) {
       closeSheet();
       toast(r.inviteSentTo
         ? "Challenge created. " + firstName(r.inviteSentTo.name) + " has an invite to accept."
-        : "Challenge created. Send your friend the invite link.");
+        : "Challenge created. Send this to one friend.");
       setSelectedChallengeId(r.id);
       location.hash = "#/challenge/" + r.id;
       if (currentRoute().name === "challenge") route();
@@ -1671,7 +1707,7 @@ function openJoinSheet() {
     api("/api/challenges/join", { method: "POST", json: { code: code } })
       .then(function (r) {
         closeSheet();
-        toast("You are in. No video, no day.");
+        toast("You are in. Short clip every day.");
         setSelectedChallengeId(r.id);
         location.hash = "#/challenge/" + r.id;
       })
@@ -1729,7 +1765,7 @@ function drawFriends(data) {
   if (!friends.length) {
     html += '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
       "<h2>No friends yet</h2>" +
-      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Send your invite link above. When they make an account, you become friends here and you can challenge each other.</p>' +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Send this to one friend, using your link above. When they make an account, you become friends here and you can challenge each other.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
       '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
       '<button class="btn big" data-join>Join with code</button></div></div>';
@@ -1827,7 +1863,7 @@ function drawFriends(data) {
       api("/api/challenge-invites/" + encodeURIComponent(btn.getAttribute("data-accept-invite")) + "/accept",
         { method: "POST", json: {} })
         .then(function (r) {
-          toast("You are in. No video, no day.");
+          toast("You are in. Short clip every day.");
           setSelectedChallengeId(r.challengeId);
           location.hash = "#/challenge/" + r.challengeId;
         })
@@ -1923,7 +1959,7 @@ function drawRecord() {
     view.innerHTML = '<div class="stack"><h1>Record proof</h1>' +
       '<div class="card empty"><div class="empty-ic">' + icon("camera", "lg") + "</div>" +
       "<h2>No challenge yet</h2>" +
-      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Create a challenge or join your friend\\'s first. Then this is where you post your video every day.</p>' +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Create a challenge or join your friend\\'s first. Then this is where you post your short clip every day.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
       '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
       '<button class="btn big" data-join>Join with code</button></div></div></div>';
@@ -1956,10 +1992,10 @@ function drawRecord() {
     '<div class="camera-area" id="camera-area">' +
     '<div class="cam-ic">' + icon("camera") + "</div>" +
     '<h2 id="record-owed"></h2>' +
-    '<p class="muted" style="margin:8px auto 22px;max-width:400px">Prop the phone up, hit record, do the work. One take is fine. Nobody is judging the form.</p>' +
+    '<p class="muted" style="margin:8px auto 22px;max-width:400px">Short clip. Ten seconds is enough. Prop the phone up, hit record, one take is fine.</p>' +
     '<button class="btn primary big block" id="record-btn" style="max-width:420px;margin:0 auto">' + icon("video") + "Record video</button>" +
     '<button class="btn block" id="choose-btn" style="max-width:420px;margin:10px auto 0">Choose a video instead</button>' +
-    '<p class="faint small" style="margin-top:16px">Videos up to 20MB. A short clip at normal quality is usually well under that.</p></div>' +
+    '<p class="faint small" style="margin-top:16px">Short clip, ten seconds is enough. Videos up to 20MB, and a short clip is usually well under that.</p></div>' +
     '<div id="preview-slot"></div>' +
     '<div><label class="field" for="proof-note">Note for your friend (optional)</label>' +
     '<input class="input" id="proof-note" maxlength="140" placeholder="For example: nearly gave up at the end"></div>' +
@@ -2307,7 +2343,8 @@ function drawProfile(p) {
         '<button class="btn" data-join>Join with code</button></div></div>') +
     '<div class="card flat" style="padding:8px 20px">' +
     '<a href="/privacy" class="row" style="padding:14px 0;color:var(--text);font-weight:700">Privacy<span class="grow"></span><span class="chev" style="color:var(--faint)">' + icon("chevR") + "</span></a>" +
-    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v6</span></div></div>' +
+    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v6.2</span></div></div>' +
+    pushCardHtml() +
     '<div class="card"><h2>Keep the streak going</h2>' +
     '<p class="muted small" style="margin:6px 0 14px">Small things that help on your phone.</p>' +
     '<div class="stack" style="gap:10px">' +
@@ -2328,8 +2365,14 @@ function drawProfile(p) {
   wireInviteCard(view);
   document.getElementById("sign-out").onclick = function () {
     cacheClearAll();
-    api("/auth/logout", { method: "POST", json: {} })
-      .catch(function () {})
+    currentPushSubscription().then(function (sub) {
+      var endpoint = sub ? sub.endpoint : null;
+      var jobs = [];
+      if (sub) jobs.push(sub.unsubscribe().catch(function () {}));
+      return Promise.all(jobs).then(function () {
+        return api("/auth/logout", { method: "POST", json: { endpoint: endpoint } });
+      });
+    }).catch(function () {})
       .then(function () { location.href = "/"; });
   };
   document.getElementById("edit-profile").onclick = function () { openEditProfileSheet(user); };
@@ -2341,6 +2384,8 @@ function drawProfile(p) {
     else localStorage.removeItem("om_reminder");
   };
   document.getElementById("edit-photo").onclick = function () { openEditProfileSheet(user, true); };
+  ensurePushSubscription();
+  drawPushCard();
 }
 
 function openEditProfileSheet(user, focusPhoto) {
@@ -2577,7 +2622,7 @@ function drawChallenge(c) {
       (canNudge ? '<button class="btn small-btn" data-nudge-member="' + esc(m.userId) + '">' + icon("bell", "sm") + "Nudge</button>" : "") +
       "</div>" + proof + "</div>";
   }).join("");
-  html += '<section class="card"><h2>Invite your friend</h2>' +
+  html += '<section class="card"><h2>Send this to one friend</h2>' +
     '<p class="muted small" style="margin:8px 0 4px">Send them this link. They sign in with Google or email and they are in.</p>' +
     '<p class="invite-code-big">' + esc(c.inviteCode) + "</p>" +
     '<div class="copy-row"><input class="input" readonly value="' + esc(c.inviteUrl) + '" aria-label="Invite link" data-invite-input>' +
@@ -2622,6 +2667,205 @@ function drawChallenge(c) {
   };
   if (phase === "active") startCountdown(c.msToMidnight);
 }
+
+/* ---------- push notifications ---------- */
+function isIosDevice() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function isStandaloneApp() {
+  return window.matchMedia("(display-mode: standalone)").matches
+    || window.navigator.standalone === true;
+}
+function pushSupported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+// Honest state for the UI: on, off, blocked, ios-install, unsupported,
+// or not-configured. Never claims on when it is not.
+function pushState() {
+  if (!me || !me.push || !me.push.configured) return "not-configured";
+  if (isIosDevice() && !isStandaloneApp()) return "ios-install";
+  if (!pushSupported()) return "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  if (me.push.enabled === false) return "off";
+  if (Notification.permission === "granted" && me.push.subscriptions > 0) return "on";
+  return "off";
+}
+function urlBase64ToUint8Array(base64String) {
+  var padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  var base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  var raw = window.atob(base64);
+  var out = new Uint8Array(raw.length);
+  for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+function currentPushSubscription() {
+  if (!pushSupported()) return Promise.resolve(null);
+  return navigator.serviceWorker.ready
+    .then(function (reg) { return reg.pushManager.getSubscription(); })
+    .catch(function () { return null; });
+}
+function savePushSubscription(sub) {
+  return api("/api/push/subscribe", { method: "POST", json: {
+    subscription: sub.toJSON(), userAgent: navigator.userAgent
+  }}).then(function () {
+    if (me.push) { me.push.enabled = true; me.push.subscriptions = Math.max(1, me.push.subscriptions || 0); }
+    if (me.user) me.user.pushEnabled = true;
+  });
+}
+// Turn notifications on for this device. Must be called from a tap so
+// the browser permission prompt is allowed.
+function enablePush() {
+  if (isIosDevice() && !isStandaloneApp()) {
+    installApp();
+    return Promise.reject(new Error("Add One More to your home screen first. On iPhone, notifications only work from the home screen app."));
+  }
+  if (!pushSupported()) {
+    return Promise.reject(new Error("This browser does not support notifications."));
+  }
+  if (!me.push || !me.push.configured || !me.push.publicKey) {
+    return Promise.reject(new Error("Notifications are not set up on the server yet."));
+  }
+  return Notification.requestPermission().then(function (permission) {
+    if (permission !== "granted") {
+      throw new Error(permission === "denied"
+        ? "Notifications are blocked for One More. Allow them in your browser or phone settings, then try again."
+        : "Notifications stayed off. You can turn them on any time in Profile.");
+    }
+    return navigator.serviceWorker.ready;
+  }).then(function (reg) {
+    return reg.pushManager.getSubscription().then(function (existing) {
+      if (existing) return existing;
+      return reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(me.push.publicKey)
+      });
+    });
+  }).then(savePushSubscription);
+}
+function disablePush() {
+  return currentPushSubscription().then(function (sub) {
+    var jobs = [api("/api/push/preferences", { method: "POST", json: { enabled: false } })];
+    if (sub) jobs.push(sub.unsubscribe().catch(function () {}));
+    return Promise.all(jobs);
+  }).then(function () {
+    if (me.push) { me.push.enabled = false; me.push.subscriptions = 0; }
+    if (me.user) me.user.pushEnabled = false;
+  });
+}
+// Permission already granted on an earlier visit: quietly make sure
+// this device is subscribed, no sheet, no prompt.
+function ensurePushSubscription() {
+  if (!me || !me.user || !me.push || !me.push.configured) return;
+  if (me.push.enabled === false) return;
+  if (!pushSupported() || Notification.permission !== "granted") return;
+  currentPushSubscription().then(function (sub) {
+    if (sub) return savePushSubscription(sub).catch(function () {});
+    return enablePush().catch(function () {});
+  });
+}
+var pushPromptShown = false;
+// Strict prompt right after sign-in or sign-up, and once on boot for
+// people who were already signed in when this shipped. Plain reason,
+// one tap to allow, not now is respected until the next sign-in.
+function maybePushPrompt(fromSignIn) {
+  if (pushPromptShown || !me || !me.user) return;
+  if (!me.push || !me.push.configured || me.push.enabled === false) return;
+  ensurePushSubscription();
+  var state = pushState();
+  if (state === "on" || state === "blocked" || state === "unsupported" || state === "not-configured") return;
+  if (!fromSignIn) {
+    try { if (localStorage.getItem("om_push_prompted")) return; } catch (e) { return; }
+  }
+  pushPromptShown = true;
+  try { localStorage.setItem("om_push_prompted", "1"); } catch (e) {}
+  var ios = state === "ios-install";
+  var sheet = openSheet(
+    sheetHead("Turn on notifications") +
+    '<div class="celebrate" style="padding-top:6px">' + mascotSvg() + "</div>" +
+    '<p style="text-align:center;font-weight:750">So your friend can reach you.</p>' +
+    '<p class="muted small" style="text-align:center;margin:8px auto 18px;max-width:360px">' +
+    (ios
+      ? "On iPhone, notifications only work after you add One More to your home screen. Add it, open it from there, then turn notifications on in Profile."
+      : "We will tell you when your friend posts proof, approves you, nudges you or messages you. One evening reminder if your streak is at risk. No spam, and you can turn it off in Profile.") +
+    "</p>" +
+    '<button class="btn primary big block" id="push-yes">' + icon("bell", "sm") +
+    (ios ? "Add to home screen" : "Turn on notifications") + "</button>" +
+    '<button class="btn block" id="push-no" style="margin-top:10px">Not now</button>',
+    "Turn on notifications");
+  sheet.querySelector("#push-yes").onclick = function () {
+    var btn = sheet.querySelector("#push-yes");
+    btn.disabled = true;
+    btn.textContent = ios ? "Opening..." : "Turning on...";
+    enablePush().then(function () {
+      closeSheet();
+      toast("Notifications are on. Your friend can reach you now.");
+      if (currentRoute().name === "profile") viewProfile();
+      setTimeout(maybeInstallPrompt, 900);
+    }).catch(function (err) {
+      closeSheet();
+      toast(err.message, true);
+    });
+  };
+  sheet.querySelector("#push-no").onclick = function () {
+    closeSheet();
+    setTimeout(maybeInstallPrompt, 600);
+  };
+}
+function pushCardHtml() {
+  return '<div class="card" id="push-card"><div class="row">' +
+    '<span style="color:var(--accent-2);display:flex">' + icon("bell", "lg") + "</span>" +
+    '<div class="grow"><h2>Notifications</h2>' +
+    '<p class="muted small" id="push-state" style="margin-top:3px">Checking this device...</p></div>' +
+    '<button class="switch" id="push-toggle" role="switch" aria-checked="false" aria-label="Notifications"></button></div>' +
+    '<div id="push-extra"></div></div>';
+}
+function drawPushCard() {
+  var stateEl = document.getElementById("push-state");
+  var toggle = document.getElementById("push-toggle");
+  var extra = document.getElementById("push-extra");
+  if (!stateEl || !toggle || !extra) return;
+  var state = pushState();
+  var on = state === "on";
+  toggle.setAttribute("aria-checked", on ? "true" : "false");
+  toggle.disabled = state === "unsupported" || state === "not-configured";
+  var text = {
+    "on": "On for this device. Your friend can reach you, and we remind you in the evening if your streak is at risk.",
+    "off": "Off. Turn them on so your friend can reach you when they post, approve, nudge or message you.",
+    "blocked": "Blocked in your browser or phone settings. Allow notifications for One More there, then come back and turn this on.",
+    "ios-install": "On iPhone, notifications only work after you add One More to your home screen. Add it, open it from there, then turn this on.",
+    "unsupported": "This browser does not support notifications. Try Chrome on Android, or add One More to your home screen on iPhone.",
+    "not-configured": "Notifications are not set up on the server yet."
+  }[state];
+  stateEl.textContent = text;
+  extra.innerHTML =
+    (state === "ios-install"
+      ? '<button class="btn block" id="push-install" style="margin-top:14px">' + icon("plus", "sm") + "Add One More to home screen</button>"
+      : "") +
+    (on
+      ? '<button class="btn block" id="push-test" style="margin-top:14px">' + icon("bell", "sm") + "Send a test notification</button>"
+      : "");
+  var installBtn = document.getElementById("push-install");
+  if (installBtn) installBtn.onclick = installApp;
+  var testBtn = document.getElementById("push-test");
+  if (testBtn) testBtn.onclick = function () {
+    testBtn.disabled = true;
+    api("/api/push/test", { method: "POST", json: {} })
+      .then(function () { toast("Test sent. Check your notifications."); })
+      .catch(function (err) { toast(err.message, true); })
+      .then(function () { testBtn.disabled = false; });
+  };
+  toggle.onclick = function () {
+    toggle.disabled = true;
+    var job = on ? disablePush() : enablePush();
+    job.then(function () {
+      toast(on ? "Notifications are off." : "Notifications are on. Your friend can reach you now.");
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).then(function () { drawPushCard(); });
+  };
+}
+
 /* ---------- bug report, install, share streak, offline ---------- */
 var deferredInstall = null;
 window.addEventListener("beforeinstallprompt", function (e) {
@@ -2639,7 +2883,7 @@ function installApp() {
     '<div class="celebrate" style="padding-top:6px">' + mascotSvg() + "</div>" +
     '<p style="text-align:center;font-weight:750">Put One More on your home screen.</p>' +
     '<p class="muted small" style="text-align:center;margin:8px auto 18px;max-width:340px">' +
-    "On iPhone: tap Share, then Add to Home Screen. On Android: tap the browser menu, then Install app or Add to Home Screen.</p>" +
+    "On iPhone: tap Share, then Add to Home Screen. Notifications on iPhone only work from the home screen app. On Android: tap the browser menu, then Install app or Add to Home Screen.</p>" +
     '<button class="btn primary big block" data-close>Got it</button>',
     "Install One More");
   sheet.querySelector("[data-close]").onclick = closeSheet;
@@ -2657,7 +2901,7 @@ function maybeInstallPrompt() {
     '<div class="celebrate" style="padding-top:6px">' + mascotSvg() + "</div>" +
     '<p style="text-align:center;font-weight:750">One tap from your home screen.</p>' +
     '<p class="muted small" style="text-align:center;margin:8px auto 18px;max-width:340px">' +
-    "Install One More so posting proof every day is fast.</p>" +
+    "Install One More so posting your short clip every day is fast. On iPhone, notifications only work after you add it to your home screen.</p>" +
     '<button class="btn primary big block" id="install-yes">Install One More</button>' +
     '<button class="btn block" id="install-no" style="margin-top:10px">Not now</button>',
     "Install One More");
@@ -2690,7 +2934,7 @@ function shareStreakCard(streak) {
   g.font = "800 72px system-ui, sans-serif";
   g.fillText(streak === 1 ? "day streak" : "day streak", 540, 720);
   g.font = "600 44px system-ui, sans-serif";
-  g.fillText("No video, no day.", 540, 860);
+  g.fillText("Short clip every day.", 540, 860);
   canvas.toBlob(function (blob) {
     var file = new File([blob], "one-more-streak.png", { type: "image/png" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -2737,12 +2981,12 @@ function openBugSheet(screen) {
     btn.disabled = true; btn.textContent = "Sending...";
     api("/api/bug-report", { method: "POST", json: {
       message: message, screen: where, contactEmail: email || null,
-      appVersion: "One More v6", page: location.pathname + location.hash,
+      appVersion: "One More v6.2", page: location.pathname + location.hash,
       userAgent: navigator.userAgent
     }}).then(function (r) {
       var subject = encodeURIComponent("One More bug report: " + where);
       var bodyText = encodeURIComponent(message + "\\n\\nScreen: " + where +
-        "\\nPage: " + location.pathname + location.hash + "\\nApp: One More v6");
+        "\\nPage: " + location.pathname + location.hash + "\\nApp: One More v6.2");
       var mailto = "mailto:fawazsibrahim@gmail.com?subject=" + subject + "&body=" + bodyText;
       resultBox.innerHTML = '<div class="warn-box" style="margin-bottom:12px">' + icon("check") +
         "<span>" + (r.emailed
@@ -2934,15 +3178,15 @@ function renderSignedOut(invite, userInvite) {
     '<div class="landing-grid">' + (userInvite ? userInviteHeroHtml(userInvite) : '<section class="hero"><div class="hero-band">' +
     '<div class="hero-mascot">' + mascotSvg() + "</div>") +
     (userInvite ? "" : "<h1>Keep a streak with your friends.</h1>" +
-    '<p class="lede">Pick a challenge. Post proof every day. Keep the streak.</p>') +
+    '<p class="lede">Pick a challenge. Post a short clip every day. Keep the streak.</p>') +
     (userInvite ? "" : '<div class="type-tiles" aria-label="Challenge ideas">' +
       [["dumbbell","Push-ups","push-ups"],["code","Coding","coding"],["book","Reading","reading"],["target","Gym","gym"],["study","Study","studying"],["run","Running","running"],["pen","Writing","writing"],["plus","Anything","custom"]].map(function (t) {
         return '<span class="type-tile" style="' + typeStyle({ activity: t[2] }) + '">' + icon(t[0]) + t[1] + "</span>";
       }).join("") + "</div></div>") +
     (userInvite ? "" : '<div class="how-wrap"><div class="how-diagram" aria-label="How it works">' +
-      '<div class="how-step"><span class="how-ic">' + icon("users") + '</span><strong>1. Pick a friend</strong><span>Send them your link</span></div>' +
+      '<div class="how-step"><span class="how-ic">' + icon("users") + '</span><strong>1. Pick a friend</strong><span>Send this to one friend</span></div>' +
       '<span class="how-arrow" aria-hidden="true">' + icon("chevR") + "</span>" +
-      '<div class="how-step"><span class="how-ic">' + icon("camera") + '</span><strong>2. Post proof</strong><span>A short video every day</span></div>' +
+      '<div class="how-step"><span class="how-ic">' + icon("camera") + '</span><strong>2. Post proof</strong><span>Short clip. Ten seconds is enough.</span></div>' +
       '<span class="how-arrow" aria-hidden="true">' + icon("chevR") + "</span>" +
       '<div class="how-step"><span class="how-ic">' + flameSvg() + '</span><strong>3. Approve each other</strong><span>Keep the streak alive</span></div></div>' +
       '<p class="muted small" style="margin-top:12px;text-align:center">Post any time today. Your friend has 24 hours to approve it. Miss a day and you lose.</p></div>') +
@@ -2952,7 +3196,7 @@ function renderSignedOut(invite, userInvite) {
     '<p class="muted small" id="auth-sub" style="margin-bottom:20px">' +
     (userInvite
       ? "Create your account and you become friends with " + esc(firstName(userInvite.user.name)) + " straight away."
-      : "One account, then challenge a friend or join theirs.") + "</p>" +
+      : "One account, then send it to one friend and challenge them.") + "</p>" +
     google +
     '<div class="seg" role="group" aria-label="Create account or sign in" style="margin-bottom:18px">' +
     '<button type="button" id="tab-create" aria-pressed="true">Create account</button>' +
@@ -3103,7 +3347,7 @@ function afterSignIn() {
       }
       renderShell();
       route();
-      setTimeout(maybeInstallPrompt, 1200);
+      setTimeout(function () { maybePushPrompt(true); }, 700);
       if (invitedBy) {
         toast("You are friends now. Challenge them from the Friends tab.");
       }
@@ -3115,7 +3359,8 @@ function afterSignIn() {
           history.replaceState(null, "", "/#/challenge/" + r.id);
           renderShell();
           route();
-          toast("You are in. No video, no day.");
+          toast("You are in. Short clip every day.");
+          setTimeout(function () { maybePushPrompt(true); }, 700);
         })
         .catch(function (err) {
           enter();
@@ -3181,7 +3426,7 @@ function userInviteHeroHtml(data) {
     '<div class="invite-stat"><div class="v">' + fmt(data.challengeCount || 0) + '</div><div class="t">' +
     (data.challengeCount === 1 ? "Challenge" : "Challenges") + "</div></div></div>" +
     '<p class="muted" style="max-width:440px;margin-top:12px">Pick a challenge together. ' +
-    "Post video proof every day. Miss a day and you lose.</p>" +
+    "Post a short clip every day. Ten seconds is enough. Miss a day and you lose.</p>" +
     "</div></section>";
 }
 function renderUserInvite(username) {
@@ -3215,7 +3460,7 @@ function drawUserInvite(data) {
   var first = firstName(u.name);
   var actions = "";
   if (data.isMe) {
-    actions = '<p class="muted" style="text-align:center">This is your own invite link. Send it to a friend.</p>' +
+    actions = '<p class="muted" style="text-align:center">This is your own invite link. Send this to one friend.</p>' +
       '<div style="margin-top:16px">' + inviteCardHtml() + "</div>";
   } else {
     actions = '<div class="two-actions" style="max-width:460px;margin:0 auto">' +
@@ -3274,7 +3519,7 @@ function drawUserInvite(data) {
       btn.textContent = "Joining...";
       api("/api/challenges/join", { method: "POST", json: { code: btn.getAttribute("data-join-open") } })
         .then(function (r) {
-          toast("You are in. No video, no day.");
+          toast("You are in. Short clip every day.");
           setSelectedChallengeId(r.id);
           history.replaceState(null, "", "/#/challenge/" + r.id);
           route();
@@ -3308,7 +3553,7 @@ function renderJoin(code) {
       (invite.memberCount === 1 ? " person is" : " people are") + " in so far.</p>" +
       '<p class="muted" style="margin-top:10px">Starts ' + esc(niceDate(invite.startDate)) + ". Day 1 is " + esc(owedText(invite.startReps || 1, invite)) +
       ", then " + (invite.dailyIncrease == null ? 1 : invite.dailyIncrease) + " more " + esc(unitOf(invite)) +
-      " every day for " + fmt(invite.durationDays || 365) + " days. Video proof every day. No video, no day.</p>" +
+      " every day for " + fmt(invite.durationDays || 365) + " days. A short clip every day. Ten seconds is enough.</p>" +
       '<p class="muted" style="margin-top:10px">' + esc(invite.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
       '<div id="join-page-error" style="margin-top:16px"></div>' +
       '<button class="btn primary big block" id="join-page-btn" style="margin-top:20px">Join this challenge</button>' +
@@ -3323,7 +3568,7 @@ function renderJoin(code) {
           setSelectedChallengeId(r.id);
           history.replaceState(null, "", "/#/challenge/" + r.id);
           route();
-          toast("You are in. No video, no day.");
+          toast("You are in. Short clip every day.");
         })
         .catch(function (err) {
           btn.disabled = false;
@@ -3401,6 +3646,7 @@ function boot() {
     renderShell();
     route();
     refreshChallenges().catch(function () {});
+    setTimeout(function () { maybePushPrompt(false); }, 900);
   }).catch(function () {
     app.innerHTML = '<div class="landing"><div class="card error-box" style="margin-top:60px">' +
       "<h2>One More could not reach the server</h2>" +
@@ -3459,6 +3705,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 <li>Your daily proof videos, plus any note you write with them.</li>
 <li>Kudos and nudges you send or receive inside a challenge.</li>
 <li>A session cookie so you stay signed in. It is only used for sign-in.</li>
+<li>If you turn on notifications: a push subscription for this device, so we can tell you when your friend posts, approves, nudges or messages you, and remind you in the evening if your streak is at risk. Turn it off in Profile and the subscription is deleted.</li>
 </ul>
 </div>
 
@@ -3476,7 +3723,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 
 <h2>Questions</h2>
 <p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
-<p class="muted" style="margin-top:34px">One More v6</p>
+<p class="muted" style="margin-top:34px">One More v6.2</p>
 </main>
 </body>
 </html>`;

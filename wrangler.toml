@@ -21,3 +21,8 @@ migrations_dir = "migrations"
 [[kv_namespaces]]
 binding = "VIDEOS"
 id = "3e938e8a73f04088be75aca21872f91d"
+
+# Push reminders: check every 30 minutes, send evening streak
+# reminders and approval waiting reminders once each (dedupe in D1).
+[triggers]
+crons = ["*/30 * * * *"]

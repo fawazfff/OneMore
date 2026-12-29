@@ -8,3 +8,9 @@ SESSION_SECRET=replace-with-any-long-random-string
 # test script runs, so no real email is sent. Test key only.
 # BREVO_API_KEY=test-local-key
 # BREVO_API_BASE_URL=http://127.0.0.1:8799
+# For e2e push tests, test VAPID keys plus the local push stub the
+# test script runs, so no real push service is contacted.
+# VAPID_PUBLIC_KEY=base64url-public-key
+# VAPID_PRIVATE_KEY=base64url-private-key
+# VAPID_SUBJECT=mailto:you@example.com
+# PUSH_STUB_URL=http://127.0.0.1:8798

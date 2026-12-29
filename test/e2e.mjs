@@ -51,6 +51,20 @@ const brevoStub = createServer((req, res) => {
   });
 });
 await new Promise((resolve) => brevoStub.listen(8799, "127.0.0.1", resolve));
+
+// Push stub: local .dev.vars points PUSH_STUB_URL here with test VAPID
+// keys, so pushes are captured encrypted and no real push service is hit.
+const sentPushes = [];
+const pushStub = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (chunk) => chunks.push(chunk));
+  req.on("end", () => {
+    sentPushes.push({ headers: req.headers, body: Buffer.concat(chunks) });
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end("{}");
+  });
+});
+await new Promise((resolve) => pushStub.listen(8798, "127.0.0.1", resolve));
 function resetEmailsTo(email) {
   return sentEmails.filter((m) => m.subject === "Your One More code"
     && m.to && m.to[0] && m.to[0].email === email);
@@ -561,7 +575,7 @@ check("homepage has nosniff and referrer policy", hres.headers.get("x-content-ty
 check("homepage has frame and permissions policy", hres.headers.get("x-frame-options") === "DENY"
   && (hres.headers.get("permissions-policy") || "").includes("camera=(self)"));
 const homeHtml = await hres.text();
-check("landing copy is short", homeHtml.includes("Pick a challenge. Post proof every day. Keep the streak."));
+check("landing copy is short", homeHtml.includes("Pick a challenge. Post a short clip every day. Keep the streak."));
 check("no inline event handlers in page", !/onerror=|onclick=/.test(homeHtml));
 hres = await fetch(base + "/privacy");
 check("privacy has security headers", hres.headers.get("x-content-type-options") === "nosniff"
@@ -709,7 +723,7 @@ check("icon long immutable cache", (hres.headers.get("cache-control") || "").inc
 hres = await fetch(base + "/sw.js");
 const swText = await hres.text();
 check("service worker precaches shell, skips api and reset", swText.includes("addAll(SHELL)")
-  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v9")
+  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v10")
   && swText.includes('pathname === "/reset"'));
 
 // ---- v6: chat ----
@@ -869,5 +883,206 @@ check("forgot UI copy in page", resetHtml.includes("Forgot your password?")
   && resetHtml.includes("We will email you a code.")
   && resetHtml.includes("Enter the 6-digit code"));
 
+// ---- v6.2: push notifications ----
+import { base64UrlEncode } from "../src/push.js";
+async function makePushSubscription(label) {
+  const keys = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const publicRaw = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  return {
+    subscription: {
+      endpoint: `https://fcm.googleapis.com/fcm/send/${label}-${suffix}`,
+      keys: { p256dh: base64UrlEncode(publicRaw), auth: base64UrlEncode(auth) },
+    },
+    privateKey: keys.privateKey, publicRaw, auth,
+  };
+}
+function concatBytes(...parts) {
+  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { out.set(part, offset); offset += part.length; }
+  return out;
+}
+async function hmacBytes(key, data) {
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, data));
+}
+async function expandBytes(prk, info, length) {
+  const out = []; let prev = new Uint8Array(0); let made = 0;
+  for (let counter = 1; made < length; counter++) {
+    prev = await hmacBytes(prk, concatBytes(prev, info, new Uint8Array([counter])));
+    out.push(prev); made += prev.length;
+  }
+  return concatBytes(...out).slice(0, length);
+}
+async function decryptCaptured(push, made) {
+  const body = new Uint8Array(push.body);
+  const salt = body.slice(0, 16);
+  const asPublic = body.slice(21, 21 + body[20]);
+  const ciphertext = body.slice(21 + body[20]);
+  const asKey = await crypto.subtle.importKey(
+    "raw", asPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const secret = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "ECDH", public: asKey }, made.privateKey, 256));
+  const enc = new TextEncoder();
+  const ikm = await expandBytes(await hmacBytes(made.auth, secret),
+    concatBytes(enc.encode("WebPush: info"), new Uint8Array([0]), made.publicRaw, asPublic), 32);
+  const prk = await hmacBytes(salt, ikm);
+  const cek = await expandBytes(prk,
+    concatBytes(enc.encode("Content-Encoding: aes128gcm"), new Uint8Array([0])), 16);
+  const nonce = await expandBytes(prk,
+    concatBytes(enc.encode("Content-Encoding: nonce"), new Uint8Array([0])), 12);
+  const aes = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["decrypt"]);
+  const plain = new Uint8Array(await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: nonce, tagLength: 128 }, aes, ciphertext));
+  return JSON.parse(new TextDecoder().decode(plain.slice(0, -1)));
+}
+async function waitForPushes(count, label) {
+  const deadline = Date.now() + 4000;
+  while (sentPushes.length < count && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  check(label, sentPushes.length >= count, `captured ${sentPushes.length}, wanted ${count}`);
+}
+
+const pushA = client();
+const pushB = client();
+const pushAEmail = `push-a-${suffix}@example.com`;
+const pushBEmail = `push-b-${suffix}@example.com`;
+await pushA.json("/api/me");
+r = await pushA.json("/auth/register", { method: "POST",
+  json: { name: "Push Ada", email: pushAEmail, password: "push ada password" } });
+check("push user A registers", r.res.status === 201, JSON.stringify(r.data));
+r = await pushA.json("/api/me");
+check("me reports push configured with public key",
+  r.data.push && r.data.push.configured === true && r.data.push.publicKey.length === 87,
+  JSON.stringify(r.data.push));
+const pushAUsername = r.data.user.username;
+await pushB.json("/api/me");
+r = await pushB.json("/auth/register", { method: "POST",
+  json: { name: "Push Bello", email: pushBEmail, password: "push bello password",
+    inviteUsername: pushAUsername } });
+check("push user B registers via invite, friends made", r.res.status === 201, JSON.stringify(r.data));
+r = await pushA.json("/api/friends");
+const pushBRow = r.data.friends.find((f) => f.name === "Push Bello");
+check("push pair are friends", Boolean(pushBRow));
+
+const subA = await makePushSubscription("push-a");
+const subB = await makePushSubscription("push-b");
+r = await stranger.json("/api/push/subscribe", { method: "POST", json: { subscription: subA.subscription } });
+check("signed-out cannot subscribe", r.res.status === 401);
+r = await pushA.json("/api/push/subscribe", { method: "POST",
+  json: { subscription: { ...subA.subscription, endpoint: "https://evil.example.com/push" } } });
+check("unknown push service refused", r.res.status === 400);
+r = await pushA.json("/api/push/subscribe", { method: "POST", json: { subscription: subA.subscription } });
+check("A subscribes this device", r.res.ok, JSON.stringify(r.data));
+r = await pushB.json("/api/push/subscribe", { method: "POST", json: { subscription: subB.subscription } });
+check("B subscribes this device", r.res.ok);
+r = await pushB.json("/api/push/status");
+check("push status on with one subscription",
+  r.data.enabled === true && r.data.subscriptions === 1, JSON.stringify(r.data));
+
+const pushesBefore = sentPushes.length;
+r = await pushA.json("/api/challenges", { method: "POST", json: {
+  name: "Push challenge", activity: "push-ups", unit: "push-ups",
+  startDate: todayLagos, startReps: 1, dailyIncrease: 1, durationDays: 30,
+  timezone: "Africa/Lagos", opponentUserId: pushBRow.userId } });
+check("push challenge created with opponent invite", r.res.status === 201, JSON.stringify(r.data));
+const pushChallengeId = r.data.id;
+await waitForPushes(pushesBefore + 1, "challenge invite push sent");
+let captured = await decryptCaptured(sentPushes.at(-1), subB);
+check("invite push wording and target",
+  /challenged you/.test(captured.title) && captured.url === "/#/friends", JSON.stringify(captured));
+check("push sent with VAPID and aes128gcm",
+  /^vapid t=/.test(sentPushes.at(-1).headers.authorization || "")
+  && sentPushes.at(-1).headers["content-encoding"] === "aes128gcm");
+
+r = await pushB.json("/api/friends");
+const pushInvite = r.data.pendingInvites.find((i) => i.challengeId === pushChallengeId);
+r = await pushB.json(`/api/challenge-invites/${pushInvite.id}/accept`, { method: "POST", json: {} });
+check("B accepts push challenge", r.res.ok);
+
+let mark = sentPushes.length;
+r = await upload(pushA, pushChallengeId, "push-a-take", "");
+check("A posts proof in push challenge", r.res.status === 201, JSON.stringify(r.data));
+const pushProofId = r.data.id;
+await waitForPushes(mark + 1, "proof posted push sent to friend");
+captured = await decryptCaptured(sentPushes.at(-1), subB);
+check("proof posted push asks for approval",
+  /posted proof/.test(captured.title) && captured.url === `/#/challenge/${pushChallengeId}`,
+  JSON.stringify(captured));
+
+mark = sentPushes.length;
+r = await pushB.json(`/api/proofs/${pushProofId}/approve`, { method: "POST", json: {} });
+check("B approves A proof", r.res.ok);
+await waitForPushes(mark + 1, "approved push sent to poster");
+captured = await decryptCaptured(sentPushes.at(-1), subA);
+check("approved push wording", /approved your proof/.test(captured.title), JSON.stringify(captured));
+
+mark = sentPushes.length;
+r = await pushB.json(`/api/challenges/${pushChallengeId}/nudge`,
+  { method: "POST", json: { toUserId: (await pushA.json("/api/me")).data.user.id } });
+check("B nudges A", r.res.ok);
+await waitForPushes(mark + 1, "nudge push sent");
+captured = await decryptCaptured(sentPushes.at(-1), subA);
+check("nudge push says short clip", /Ten seconds is enough/.test(captured.body), JSON.stringify(captured));
+
+mark = sentPushes.length;
+await pushA.json(`/api/chat/${pushBRow.userId}`, { method: "POST", json: { body: "first secret message" } });
+await pushA.json(`/api/chat/${pushBRow.userId}`, { method: "POST", json: { body: "second secret message" } });
+await waitForPushes(mark + 1, "chat push sent");
+await new Promise((resolve) => setTimeout(resolve, 600));
+check("second chat push cooled down, no spam", sentPushes.length === mark + 1,
+  `captured ${sentPushes.length - mark}`);
+captured = await decryptCaptured(sentPushes.at(-1), subB);
+check("chat push hides message text",
+  /sent you a message/.test(captured.title) && !JSON.stringify(captured).includes("secret"),
+  JSON.stringify(captured));
+
+// Opt out deletes subscriptions and stops pushes; turning back on works.
+r = await pushB.json("/api/push/preferences", { method: "POST", json: { enabled: false } });
+check("B turns notifications off", r.res.ok && r.data.enabled === false);
+r = await pushB.json("/api/push/status");
+check("opt out deletes subscriptions", r.data.enabled === false && r.data.subscriptions === 0);
+r = await pushB.json("/api/push/test", { method: "POST", json: {} });
+check("test push refused while off", r.res.status === 400);
+await pushB.json("/api/push/preferences", { method: "POST", json: { enabled: true } });
+await pushB.json("/api/push/subscribe", { method: "POST", json: { subscription: subB.subscription } });
+mark = sentPushes.length;
+r = await pushB.json("/api/push/test", { method: "POST", json: {} });
+check("test push sent after turning back on", r.res.ok && r.data.sent === 1, JSON.stringify(r.data));
+await waitForPushes(mark + 1, "test push captured");
+
+// Unsubscribe one device, then sign-out cleanup.
+r = await pushA.json("/api/push/subscribe",
+  { method: "DELETE", json: { endpoint: subA.subscription.endpoint } });
+check("A unsubscribes this device", r.res.ok);
+r = await pushA.json("/api/push/status");
+check("unsubscribe removes the subscription", r.data.subscriptions === 0);
+await pushA.json("/api/push/subscribe", { method: "POST", json: { subscription: subA.subscription } });
+r = await pushA.json("/auth/logout", { method: "POST", json: { endpoint: subA.subscription.endpoint } });
+check("A signs out", r.res.ok);
+await pushA.json("/api/me");
+r = await pushA.json("/auth/login", { method: "POST",
+  json: { email: pushAEmail, password: "push ada password" } });
+check("A signs back in", r.res.ok);
+r = await pushA.json("/api/push/status");
+check("sign out deleted this device subscription", r.data.subscriptions === 0);
+
+const homeForPush = await (await fetch(base + "/")).text();
+check("push prompt and short clip copy in page",
+  homeForPush.includes("Turn on notifications")
+  && homeForPush.includes("So your friend can reach you")
+  && homeForPush.includes("Short clip. Ten seconds is enough.")
+  && homeForPush.includes("Send this to one friend"));
+const swForPush = await (await fetch(base + "/sw.js")).text();
+check("service worker handles push and tap",
+  swForPush.includes('addEventListener("push"')
+  && swForPush.includes('addEventListener("notificationclick"')
+  && swForPush.includes("showNotification"));
+
+pushStub.close();
+
 brevoStub.close();
-console.log(`\nAll ${passed} e2e checks passed including forgot password.`);
+console.log(`\nAll ${passed} e2e checks passed including forgot password and push notifications.`);

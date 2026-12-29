@@ -354,6 +354,6 @@ test("reset page is no-store with no referrer, UI copy present", async () => {
   assert.match(HTML, /Resend code/);
   assert.match(HTML, /one-time-code/);
   assert.doesNotMatch(HTML, /Forgot your password\? Sign in with Google/);
-  assert.match(SERVICE_WORKER, /one-more-v9/);
+  assert.match(SERVICE_WORKER, /one-more-v10/);
   assert.match(SERVICE_WORKER, /pathname === "\/reset"/);
 });

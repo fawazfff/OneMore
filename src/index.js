@@ -18,6 +18,11 @@ import {
   generateResetCode, isResetCodeFormat, resetEmailContent,
 } from "./reset.js";
 import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
+import {
+  validateSubscription, sendPush, pushMessage, pushConfigured,
+  selectStreakReminders, selectApprovalReminders,
+  PUSH_DAILY_CAP, CHAT_PUSH_COOLDOWN_MS,
+} from "./push.js";
 
 const SESSION_DAYS = 30;
 const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v", "video/3gpp", "video/mpeg"];
@@ -199,7 +204,7 @@ async function currentUser(env, request) {
   const token = parseCookies(request).om_session;
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.picture, u.username, u.bio, u.avatar_key, s.expires_at
+    `SELECT u.id, u.email, u.name, u.picture, u.username, u.bio, u.avatar_key, u.push_enabled, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
   ).bind(await sha256(token + (env.SESSION_SECRET || ""))).first();
   if (!row) return null;
@@ -232,6 +237,7 @@ function publicUser(row) {
     id: row.id, email: row.email, name: row.name, picture: pictureOf(row),
     username: row.username || null, bio: row.bio || null,
     hasUploadedPhoto: Boolean(row.avatar_key),
+    pushEnabled: row.push_enabled === undefined ? true : Boolean(row.push_enabled),
   };
 }
 
@@ -406,6 +412,153 @@ async function challengeState(env, challenge, user, origin) {
       };
     }),
   };
+}
+
+
+// ---------- push notifications ----------
+// One place decides whether a push goes out: opt-out, subscription
+// presence, dedupe key, per-actor cooldown and a daily cap all live
+// here. Payloads come from pushMessage and stay minimal. Sends are
+// best effort; a dead endpoint (404/410) is deleted.
+async function notifyUser(env, userId, type, data = {}, options = {}) {
+  try {
+    if (!userId || !pushConfigured(env)) return { sent: 0, skipped: true };
+    const target = await env.DB.prepare(
+      "SELECT id, push_enabled FROM users WHERE id = ?"
+    ).bind(userId).first();
+    if (!target || !target.push_enabled) return { sent: 0, skipped: true };
+    const subs = (await env.DB.prepare(
+      "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?"
+    ).bind(userId).all()).results;
+    if (!subs.length) return { sent: 0, skipped: true };
+
+    const now = new Date();
+    if (options.cooldownMs && options.actorId) {
+      const recent = await env.DB.prepare(
+        `SELECT 1 AS ok FROM push_log WHERE user_id = ? AND actor_id = ? AND type = ?
+         AND created_at >= ? LIMIT 1`
+      ).bind(userId, options.actorId, type,
+        new Date(now.getTime() - options.cooldownMs).toISOString()).first();
+      if (recent) return { sent: 0, skipped: true, cooldown: true };
+    }
+    const dayCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM push_log WHERE user_id = ? AND created_at >= ?"
+    ).bind(userId, new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()).first();
+    if (dayCount && dayCount.n >= PUSH_DAILY_CAP) return { sent: 0, skipped: true, capped: true };
+
+    // Claim the dedupe key before sending so a cron retry or double
+    // tap can never send the same reminder twice.
+    try {
+      await env.DB.prepare(
+        "INSERT INTO push_log (id, user_id, actor_id, type, dedupe_key, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(crypto.randomUUID(), userId, options.actorId || null, type,
+        options.dedupeKey || null, now.toISOString()).run();
+    } catch {
+      return { sent: 0, skipped: true, duplicate: true };
+    }
+
+    const payload = pushMessage(type, data);
+    let sent = 0;
+    for (const sub of subs) {
+      const result = await sendPush(env, {
+        endpoint: sub.endpoint,
+        keys: { p256dh: sub.p256dh, auth: sub.auth },
+      }, payload);
+      if (result.ok) sent++;
+      if (result.gone) {
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run().catch(() => {});
+      }
+    }
+    return { sent };
+  } catch {
+    return { sent: 0, skipped: true };
+  }
+}
+
+function notifyLater(ctx, env, userId, type, data, options) {
+  const job = notifyUser(env, userId, type, data, options);
+  if (ctx && ctx.waitUntil) ctx.waitUntil(job.catch(() => {}));
+  return job;
+}
+
+// Cron work: evening streak reminders and approval waiting reminders.
+// Selection rules are pure in push.js; this gathers candidates and
+// sends through notifyUser so opt-out, caps and dedupe still apply.
+export async function runPushReminders(env, now = new Date()) {
+  const summary = { streakReminders: 0, approvalReminders: 0 };
+  if (!pushConfigured(env)) return summary;
+
+  const challengeRows = (await env.DB.prepare("SELECT * FROM challenges").all()).results;
+  const candidates = [];
+  const approvalProofs = [];
+  for (const challenge of challengeRows) {
+    const today = dateInTimezone(now, challenge.timezone);
+    if (today < challenge.start_date || today > endDate(challenge.start_date, challenge.duration_days)) {
+      // Still check pending approvals from the final day below.
+    }
+    const memberRows = (await env.DB.prepare(
+      `SELECT u.id, u.name, u.push_enabled, m.joined_at,
+              EXISTS(SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = u.id) AS has_sub
+       FROM members m JOIN users u ON u.id = m.user_id WHERE m.challenge_id = ?`
+    ).bind(challenge.id).all()).results;
+    if (!memberRows.length) continue;
+    const proofRows = (await env.DB.prepare(
+      "SELECT id, user_id, day_date, created_at, approved_at FROM proofs WHERE challenge_id = ?"
+    ).bind(challenge.id).all()).results;
+    const evaluated = evaluateMembers(
+      memberRows.map((m) => ({
+        userId: m.id,
+        joinedDate: dateInTimezone(new Date(m.joined_at), challenge.timezone),
+        proofDates: proofRows.filter((p) => p.user_id === m.id && p.approved_at).map((p) => p.day_date),
+        pendingDates: proofRows.filter((p) => p.user_id === m.id && !p.approved_at).map((p) => p.day_date),
+      })),
+      {
+        startDate: challenge.start_date,
+        durationDays: challenge.duration_days,
+        startReps: challenge.start_reps,
+        dailyIncrease: challenge.daily_increase,
+      },
+      today
+    );
+    const evalByUser = new Map(evaluated.members.map((m) => [m.userId, m]));
+    for (const m of memberRows) {
+      const e = evalByUser.get(m.id);
+      candidates.push({
+        userId: m.id, challengeId: challenge.id, timezone: challenge.timezone,
+        startDate: challenge.start_date, durationDays: challenge.duration_days,
+        postedToday: Boolean(e && e.postedToday), out: Boolean(e && e.out),
+        pushEnabled: Boolean(m.push_enabled), hasSubscription: Boolean(m.has_sub),
+      });
+    }
+    for (const proof of proofRows) {
+      if (proof.approved_at) continue;
+      const poster = memberRows.find((m) => m.id === proof.user_id);
+      approvalProofs.push({
+        proofId: proof.id, challengeId: challenge.id, timezone: challenge.timezone,
+        createdAt: proof.created_at, approvedAt: proof.approved_at,
+        posterId: proof.user_id, posterName: poster ? poster.name : "Your friend",
+        approverIds: memberRows.filter((m) => m.id !== proof.user_id).map((m) => m.id),
+      });
+    }
+  }
+
+  const sentRows = (await env.DB.prepare(
+    "SELECT dedupe_key FROM push_log WHERE dedupe_key IS NOT NULL AND created_at >= ?"
+  ).bind(new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString()).all()).results;
+  const alreadySent = new Set(sentRows.map((r) => r.dedupe_key));
+
+  for (const reminder of selectStreakReminders(candidates, now, alreadySent)) {
+    const result = await notifyUser(env, reminder.userId, "streak_risk",
+      { challengeId: reminder.challengeId }, { dedupeKey: reminder.dedupeKey });
+    if (result.sent) summary.streakReminders++;
+  }
+  for (const reminder of selectApprovalReminders(approvalProofs, now, alreadySent)) {
+    const result = await notifyUser(env, reminder.userId, "approval_waiting",
+      { challengeId: reminder.challengeId, proofId: reminder.proofId, fromName: reminder.posterName },
+      { dedupeKey: reminder.dedupeKey });
+    if (result.sent) summary.approvalReminders++;
+  }
+  return summary;
 }
 
 // ---------- auth routes ----------
@@ -792,7 +945,7 @@ async function demoLogin(env, request) {
 }
 
 // ---------- API routes ----------
-async function api(env, request, url) {
+async function api(env, request, url, ctx) {
   const path = url.pathname;
   const method = request.method;
   const storage = new KvVideoStorage(env.VIDEOS);
@@ -803,11 +956,24 @@ async function api(env, request, url) {
     if (!parseCookies(request).om_csrf) {
       extra["set-cookie"] = [cookie("om_csrf", randomToken(16), request, { httpOnly: false })];
     }
+    let pushSubscriptions = 0;
+    if (user) {
+      const row = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?"
+      ).bind(user.id).first().catch(() => null);
+      pushSubscriptions = row ? row.n : 0;
+    }
     return json({
       user,
       demoAllowed: env.ALLOW_DEMO_LOGIN === "1",
       googleConfigured: Boolean(env.GOOGLE_CLIENT_ID),
       googleClientId: env.GOOGLE_CLIENT_ID || null,
+      push: {
+        configured: pushConfigured(env),
+        publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null,
+        enabled: user ? user.pushEnabled : true,
+        subscriptions: pushSubscriptions,
+      },
     }, 200, extra);
   }
 
@@ -949,6 +1115,77 @@ async function api(env, request, url) {
   if (!user) return fail("Sign in first.", 401);
   if (method !== "GET" && !csrfOk(request)) return fail("Your session needs a refresh. Reload the page.", 403);
 
+
+  if (path === "/api/push/subscribe" && method === "POST") {
+    const body = await readJson(request);
+    const checked = validateSubscription(body.subscription || body);
+    if (checked.error) return fail(checked.error);
+    const sub = checked.subscription;
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE users SET push_enabled = 1 WHERE id = ?").bind(user.id),
+      env.DB.prepare(
+        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id,
+           p256dh = excluded.p256dh, auth = excluded.auth,
+           user_agent = excluded.user_agent, updated_at = excluded.updated_at`
+      ).bind(crypto.randomUUID(), user.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth,
+        String(body.userAgent || request.headers.get("user-agent") || "").slice(0, 300) || null, now, now),
+    ]);
+    return json({ ok: true, enabled: true });
+  }
+
+  if (path === "/api/push/subscribe" && method === "DELETE") {
+    const body = await readJson(request);
+    const endpoint = String(body.endpoint || "").slice(0, 1024);
+    if (endpoint) {
+      await env.DB.prepare(
+        "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?"
+      ).bind(user.id, endpoint).run();
+    }
+    return json({ ok: true });
+  }
+
+  if (path === "/api/push/preferences" && method === "POST") {
+    const body = await readJson(request);
+    const enabled = Boolean(body.enabled);
+    if (enabled) {
+      await env.DB.prepare("UPDATE users SET push_enabled = 1 WHERE id = ?").bind(user.id).run();
+    } else {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE users SET push_enabled = 0 WHERE id = ?").bind(user.id),
+        env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(user.id),
+      ]);
+    }
+    return json({ ok: true, enabled });
+  }
+
+  if (path === "/api/push/status" && method === "GET") {
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?"
+    ).bind(user.id).first();
+    return json({
+      configured: pushConfigured(env),
+      publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null,
+      enabled: user.pushEnabled,
+      subscriptions: row ? row.n : 0,
+    });
+  }
+
+  if (path === "/api/push/test" && method === "POST") {
+    const key = `push-test:${user.id}`;
+    if ((await attemptCount(env, key, clientIp(request), false)) >= 5) {
+      return fail("A few test notifications went out already. Wait a bit.", 429);
+    }
+    await recordAuthAttempt(env, key, clientIp(request), true);
+    const result = await notifyUser(env, user.id, "test", {});
+    if (!result.sent) {
+      return fail("No notification went out. Turn notifications on for this device first.");
+    }
+    return json({ ok: true, sent: result.sent });
+  }
+
   if (path === "/api/feed" && method === "GET") {
     const rows = (await env.DB.prepare(
       `SELECT p.id, p.challenge_id, c.name AS challenge_name,
@@ -1002,6 +1239,9 @@ async function api(env, request, url) {
     }
     await env.DB.prepare("UPDATE proofs SET approved_by = ?, approved_at = ? WHERE id = ? AND approved_at IS NULL")
       .bind(user.id, new Date().toISOString(), proof.id).run();
+    notifyLater(ctx, env, proof.user_id, "approved",
+      { challengeId: proof.challenge_id, proofId: proof.id, fromName: user.name },
+      { actorId: user.id, dedupeKey: `approved:${proof.id}:${proof.user_id}` });
     return json({ ok: true, status: "approved" });
   }
 
@@ -1070,6 +1310,9 @@ async function api(env, request, url) {
     await env.DB.prepare(
       "INSERT INTO messages (id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?)"
     ).bind(id, user.id, otherId, text, now).run();
+    notifyLater(ctx, env, otherId, "chat",
+      { fromName: user.name, fromUserId: user.id },
+      { actorId: user.id, cooldownMs: CHAT_PUSH_COOLDOWN_MS });
     return json({ ok: true, message: { id, mine: true, body: text, createdAt: now } }, 201);
   }
 
@@ -1470,6 +1713,11 @@ async function api(env, request, url) {
       ).bind(crypto.randomUUID(), id, user.id, opponent.id, now));
     }
     await env.DB.batch(statements);
+    if (opponent) {
+      notifyLater(ctx, env, opponent.id, "invite",
+        { challengeId: id, challengeName: name, fromName: user.name },
+        { actorId: user.id, dedupeKey: `invite:${id}:${opponent.id}` });
+    }
     return json({
       id, inviteCode: code,
       inviteSentTo: opponent ? { name: opponent.name, username: opponent.username || null } : null,
@@ -1631,6 +1879,14 @@ async function api(env, request, url) {
         `INSERT INTO proofs (id, challenge_id, user_id, day_date, reps, note, video_key, content_type, size, created_at, updated_at, approved_at, auto_approved)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(id, challenge.id, user.id, today, reps, note, key, file.type, file.size, now, now, solo ? now : null, solo ? 1 : 0).run();
+      if (!solo) {
+        for (const member of state.members) {
+          if (member.userId === user.id) continue;
+          notifyLater(ctx, env, member.userId, "proof_posted",
+            { challengeId: challenge.id, proofId: id, fromName: user.name },
+            { actorId: user.id, dedupeKey: `proof-posted:${id}:${member.userId}` });
+        }
+      }
       return json({ id, replaced: false, status: solo ? "approved" : "pending" }, 201);
     }
 
@@ -1647,6 +1903,9 @@ async function api(env, request, url) {
       await env.DB.prepare(
         "INSERT INTO nudges (id, challenge_id, from_user, to_user, created_at) VALUES (?, ?, ?, ?, ?)"
       ).bind(crypto.randomUUID(), challenge.id, user.id, toUserId, new Date().toISOString()).run();
+      notifyLater(ctx, env, toUserId, "nudge",
+        { challengeId: challenge.id, fromName: user.name },
+        { actorId: user.id });
       return json({ ok: true });
     }
 
@@ -1728,7 +1987,7 @@ async function api(env, request, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
@@ -1764,6 +2023,13 @@ export default {
           return withSecurity(fail("Reload the page and try again.", 403), request);
         }
         const token = parseCookies(request).om_session;
+        const logoutUser = await currentUser(env, request).catch(() => null);
+        const logoutBody = await readJson(request).catch(() => ({}));
+        if (logoutUser && logoutBody.endpoint) {
+          await env.DB.prepare(
+            "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?"
+          ).bind(logoutUser.id, String(logoutBody.endpoint).slice(0, 1024)).run().catch(() => {});
+        }
         if (token) {
           await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
             .bind(await sha256(token + (env.SESSION_SECRET || ""))).run();
@@ -1775,7 +2041,7 @@ export default {
           ],
         }), request);
       }
-      if (path.startsWith("/api/")) return withSecurity(await api(env, request, url), request);
+      if (path.startsWith("/api/")) return withSecurity(await api(env, request, url, ctx), request);
       const avatarMatch = path.match(/^\/avatars\/([A-Za-z0-9-]+)$/);
       if (avatarMatch && request.method === "GET") {
         const row = await env.DB.prepare("SELECT avatar_key FROM users WHERE id = ?")
@@ -1808,7 +2074,7 @@ export default {
         const first = String(profile.name || "").trim().split(/\s+/)[0] || profile.name;
         const title = `${first} wants to challenge you on One More`;
         const description = profile.bio
-          || `Join ${first} on One More. Pick a challenge, post video proof every day, keep the streak alive.`;
+          || `Join ${first} on One More. Pick a challenge, post a short clip every day, keep the streak alive. Ten seconds is enough.`;
         const picture = pictureOf(profile);
         const image = picture
           ? (picture.startsWith("http") ? picture : `${url.origin}${picture}`)
@@ -1828,7 +2094,7 @@ export default {
         const page = HTML
           .replace("<title>One More</title>", `<title>${escHtml(title)}</title>`)
           .replace(
-            '<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every day. No video, no day.">',
+            '<meta name="description" content="Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.">',
             `<meta name="description" content="${escHtml(description)}">\n${og}`
           );
         return withSecurity(new Response(page, {
@@ -1875,4 +2141,8 @@ export default {
       return withSecurity(fail("Something went wrong on the server. Try again.", 500), request);
     }
   },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runPushReminders(env).catch(() => {}));
+  },
 };
+
