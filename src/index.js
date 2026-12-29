@@ -5,7 +5,7 @@ import {
   DURATION_DAYS, addDays, dayNumber, endDate, repsForDay, totalReps,
   dateInTimezone, msUntilMidnight, teamStreak, evaluateMembers,
   bestStreak, personalStreak, weekOf,
-  validateUsername, normalizeUsername, usernameBase, friendshipPair,
+  validateUsername, normalizeUsername, usernameBase, friendshipPair, approvalStatus,
 } from "./logic.js";
 import { KvVideoStorage, MAX_VIDEO_BYTES } from "./storage.js";
 import { verifyGoogleIdToken } from "./google-auth.js";
@@ -295,14 +295,19 @@ async function challengeState(env, challenge, user, origin) {
   ).bind(challenge.id).all()).results;
 
   const proofRows = (await env.DB.prepare(
-    "SELECT id, user_id, day_date, note, created_at FROM proofs WHERE challenge_id = ?"
+    "SELECT id, user_id, day_date, note, created_at, updated_at, approved_by, approved_at, auto_approved FROM proofs WHERE challenge_id = ?"
   ).bind(challenge.id).all()).results;
 
+  const nowMs = Date.now();
   const proofsByUser = new Map(memberRows.map((m) => [m.id, []]));
+  const pendingByUser = new Map(memberRows.map((m) => [m.id, []]));
   const todayProofByUser = new Map();
   for (const p of proofRows) {
+    p.status = approvalStatus(p, nowMs);
     if (!proofsByUser.has(p.user_id)) proofsByUser.set(p.user_id, []);
-    proofsByUser.get(p.user_id).push(p.day_date);
+    if (!pendingByUser.has(p.user_id)) pendingByUser.set(p.user_id, []);
+    if (p.status === "approved") proofsByUser.get(p.user_id).push(p.day_date);
+    if (p.status === "pending") pendingByUser.get(p.user_id).push(p.day_date);
     if (p.day_date === today) todayProofByUser.set(p.user_id, p);
   }
 
@@ -311,6 +316,7 @@ async function challengeState(env, challenge, user, origin) {
       userId: m.id,
       joinedDate: dateInTimezone(new Date(m.joined_at), challenge.timezone),
       proofDates: proofsByUser.get(m.id) || [],
+      pendingDates: pendingByUser.get(m.id) || [],
     })),
     {
       startDate: start,
@@ -361,6 +367,13 @@ async function challengeState(env, challenge, user, origin) {
     inviteCode: challenge.invite_code,
     inviteUrl: `${origin}/join/${challenge.invite_code}`,
     nudgesForMe: nudges.map((n) => ({ id: n.id, fromName: n.from_name })),
+    pendingApprovals: proofRows
+      .filter((p) => p.status === "pending" && p.user_id !== user.id)
+      .map((p) => ({
+        proofId: p.id, userId: p.user_id, dayDate: p.day_date,
+        name: (memberRows.find((m) => m.id === p.user_id) || {}).name || "Your friend",
+      })),
+    solo: memberRows.length < 2,
     members: memberRows.map((m) => {
       const e = evalByUser.get(m.id);
       const proof = todayProofByUser.get(m.id);
@@ -373,10 +386,16 @@ async function challengeState(env, challenge, user, origin) {
         out: e.out,
         outDate: e.outDate,
         postedToday: e.postedToday,
+        approvedToday: e.approvedToday,
+        pendingToday: e.pendingToday,
         repsDone: e.repsDone,
         daysPosted: e.daysPosted,
         streak: personalStreak(proofsByUser.get(m.id) || [], today > end ? end : today),
-        todayProof: proof ? { id: proof.id, note: proof.note, createdAt: proof.created_at } : null,
+        todayProof: proof ? {
+          id: proof.id, note: proof.note, createdAt: proof.created_at,
+          status: proof.status, autoApproved: Boolean(proof.auto_approved),
+          canApprove: proof.status === "pending" && m.id !== user.id,
+        } : null,
       };
     }),
   };
@@ -773,7 +792,7 @@ async function api(env, request, url) {
     const rows = (await env.DB.prepare(
       `SELECT p.id, p.challenge_id, c.name AS challenge_name,
               c.activity, c.unit, c.exercise, p.user_id,
-              u.name, u.username, u.picture, u.avatar_key, p.day_date, p.reps, p.note, p.created_at,
+              u.name, u.username, u.picture, u.avatar_key, p.day_date, p.reps, p.note, p.created_at, p.updated_at, p.approved_at, p.auto_approved,
               (SELECT COUNT(*) FROM reactions r WHERE r.proof_id = p.id) AS kudos_count,
               EXISTS(SELECT 1 FROM reactions r WHERE r.proof_id = p.id AND r.user_id = ?) AS kudos_by_me
        FROM proofs p
@@ -801,8 +820,28 @@ async function api(env, request, url) {
         createdAt: p.created_at,
         kudosCount: p.kudos_count,
         kudosByMe: Boolean(p.kudos_by_me),
+        status: approvalStatus(p, Date.now()),
+        canApprove: approvalStatus(p, Date.now()) === "pending" && p.user_id !== user.id,
       })),
     });
+  }
+
+  const approveMatch = path.match(/^\/api\/proofs\/([A-Za-z0-9-]+)\/approve$/);
+  if (approveMatch && method === "POST") {
+    const proof = await env.DB.prepare("SELECT * FROM proofs WHERE id = ?")
+      .bind(approveMatch[1]).first();
+    if (!proof || !(await isMember(env, proof.challenge_id, user.id))) {
+      return fail("Proof not found.", 404);
+    }
+    if (proof.user_id === user.id) return fail("You cannot approve your own proof. Your friend does that.");
+    const status = approvalStatus(proof, Date.now());
+    if (status === "approved") return json({ ok: true, status: "approved", already: true });
+    if (status === "expired") {
+      return fail("The 24 hour approval window has passed, so this day does not count.", 410);
+    }
+    await env.DB.prepare("UPDATE proofs SET approved_by = ?, approved_at = ? WHERE id = ? AND approved_at IS NULL")
+      .bind(user.id, new Date().toISOString(), proof.id).run();
+    return json({ ok: true, status: "approved" });
   }
 
   const kudosMatch = path.match(/^\/api\/proofs\/([A-Za-z0-9-]+)\/kudos$/);
@@ -829,6 +868,48 @@ async function api(env, request, url) {
               EXISTS(SELECT 1 FROM reactions WHERE proof_id = ? AND user_id = ?) AS kudos_by_me`
     ).bind(proof.id, proof.id, user.id).first();
     return json({ kudosCount: row.kudos_count, kudosByMe: Boolean(row.kudos_by_me) });
+  }
+
+  const chatMatch = path.match(/^\/api\/chat\/([A-Za-z0-9-]+)$/);
+  if (chatMatch && method === "GET") {
+    const otherId = chatMatch[1];
+    if (!(await areFriends(env, user.id, otherId))) return fail("You can only chat with friends.", 404);
+    const other = await env.DB.prepare("SELECT id, name, username, picture, avatar_key FROM users WHERE id = ?")
+      .bind(otherId).first();
+    if (!other) return fail("That person is not on One More.", 404);
+    const rows = (await env.DB.prepare(
+      `SELECT id, from_user, to_user, body, created_at FROM messages
+       WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)
+       ORDER BY created_at DESC, id DESC LIMIT 100`
+    ).bind(user.id, otherId, otherId, user.id).all()).results.reverse();
+    await env.DB.prepare(
+      "UPDATE messages SET read_at = ? WHERE to_user = ? AND from_user = ? AND read_at IS NULL"
+    ).bind(new Date().toISOString(), user.id, otherId).run();
+    return json({
+      friend: { userId: other.id, name: other.name, username: other.username || null, picture: pictureOf(other) },
+      messages: rows.map((m) => ({
+        id: m.id, mine: m.from_user === user.id, body: m.body, createdAt: m.created_at,
+      })),
+    });
+  }
+  if (chatMatch && method === "POST") {
+    const otherId = chatMatch[1];
+    if (!(await areFriends(env, user.id, otherId))) return fail("You can only chat with friends.", 404);
+    const body = await readJson(request);
+    const text = String(body.body || "").trim();
+    if (!text) return fail("Type a message first.");
+    if (text.length > 1000) return fail("That message is too long. Keep it under 1000 characters.");
+    const key = `chat:${user.id}`;
+    if ((await attemptCount(env, key, clientIp(request), false)) >= 60) {
+      return fail("Slow down a bit. Too many messages at once.", 429);
+    }
+    await recordAuthAttempt(env, key, clientIp(request), true);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT INTO messages (id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(id, user.id, otherId, text, now).run();
+    return json({ ok: true, message: { id, mine: true, body: text, createdAt: now } }, 201);
   }
 
   if (path === "/api/friends" && method === "GET") {
@@ -966,7 +1047,13 @@ async function api(env, request, url) {
     const pendingInvites = inviteRows.filter((i) => i.to_name && i.from_id !== user.id).map(mapInvite);
     const sentInvites = inviteRows.filter((i) => i.from_id === user.id).map(mapInvite);
 
-    return json({ friends, challenges, invite, pendingInvites, sentInvites });
+    const unreadRows = (await env.DB.prepare(
+      "SELECT from_user, COUNT(*) AS n FROM messages WHERE to_user = ? AND read_at IS NULL GROUP BY from_user"
+    ).bind(user.id).all()).results;
+    const unreadBy = new Map(unreadRows.map((r) => [r.from_user, r.n]));
+    for (const f of friends) f.unread = unreadBy.get(f.userId) || 0;
+    return json({ friends, challenges, invite, pendingInvites, sentInvites,
+      unreadTotal: unreadRows.reduce((sum, r) => sum + r.n, 0) });
   }
 
   if (path === "/api/friends/add" && method === "POST") {
@@ -1267,7 +1354,7 @@ async function api(env, request, url) {
          WHERE m.challenge_id = ? ORDER BY m.joined_at`
       ).bind(challenge.id).all()).results;
       const proofRows = (await env.DB.prepare(
-        `SELECT p.id, p.user_id, p.day_date, p.note, p.reps, p.created_at,
+        `SELECT p.id, p.user_id, p.day_date, p.note, p.reps, p.created_at, p.updated_at, p.approved_at, p.auto_approved,
                 (SELECT COUNT(*) FROM reactions r WHERE r.proof_id = p.id) AS kudos_count,
                 EXISTS(SELECT 1 FROM reactions r WHERE r.proof_id = p.id AND r.user_id = ?) AS kudos_by_me
          FROM proofs p WHERE p.challenge_id = ?`
@@ -1297,6 +1384,8 @@ async function api(env, request, url) {
                   createdAt: proof.created_at,
                   kudosCount: proof.kudos_count,
                   kudosByMe: Boolean(proof.kudos_by_me),
+                  status: approvalStatus(proof, Date.now()),
+                  canApprove: approvalStatus(proof, Date.now()) === "pending" && m.id !== user.id,
                 } : null,
               };
             }),
@@ -1306,7 +1395,8 @@ async function api(env, request, url) {
         memberRows.map((m) => ({
           userId: m.id,
           joinedDate: dateInTimezone(new Date(m.joined_at), challenge.timezone),
-          proofDates: proofRows.filter((p) => p.user_id === m.id).map((p) => p.day_date),
+          proofDates: proofRows.filter((p) => p.user_id === m.id && approvalStatus(p, Date.now()) === "approved").map((p) => p.day_date),
+          pendingDates: proofRows.filter((p) => p.user_id === m.id && approvalStatus(p, Date.now()) === "pending").map((p) => p.day_date),
         })),
         {
           startDate: challenge.start_date,
@@ -1364,19 +1454,23 @@ async function api(env, request, url) {
       const key = `proof/${challenge.id}/${user.id}/${today}-${randomToken(6)}`;
       await storage.put(key, bytes, file.type);
       const now = new Date().toISOString();
+      // No opponent yet: proof counts on posting. With an opponent, it
+      // waits for their approval. Replacing a video resets approval.
+      const solo = state.members.length < 2;
       if (existing) {
         await env.DB.prepare(
-          "UPDATE proofs SET note = ?, video_key = ?, content_type = ?, size = ?, reps = ?, updated_at = ? WHERE id = ?"
-        ).bind(note, key, file.type, file.size, reps, now, existing.id).run();
+          `UPDATE proofs SET note = ?, video_key = ?, content_type = ?, size = ?, reps = ?, updated_at = ?,
+           approved_by = NULL, approved_at = ?, auto_approved = ? WHERE id = ?`
+        ).bind(note, key, file.type, file.size, reps, now, solo ? now : null, solo ? 1 : 0, existing.id).run();
         await storage.delete(existing.video_key).catch(() => {});
-        return json({ id: existing.id, replaced: true });
+        return json({ id: existing.id, replaced: true, status: solo ? "approved" : "pending" });
       }
       const id = crypto.randomUUID();
       await env.DB.prepare(
-        `INSERT INTO proofs (id, challenge_id, user_id, day_date, reps, note, video_key, content_type, size, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(id, challenge.id, user.id, today, reps, note, key, file.type, file.size, now, now).run();
-      return json({ id, replaced: false }, 201);
+        `INSERT INTO proofs (id, challenge_id, user_id, day_date, reps, note, video_key, content_type, size, created_at, updated_at, approved_at, auto_approved)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(id, challenge.id, user.id, today, reps, note, key, file.type, file.size, now, now, solo ? now : null, solo ? 1 : 0).run();
+      return json({ id, replaced: false, status: solo ? "approved" : "pending" }, 201);
     }
 
     if (sub === "/nudge" && method === "POST") {
@@ -1545,7 +1639,7 @@ export default {
         const first = String(profile.name || "").trim().split(/\s+/)[0] || profile.name;
         const title = `${first} wants to challenge you on One More`;
         const description = profile.bio
-          || `Join ${first} on One More. Pick a challenge, post video proof every night, keep the streak alive.`;
+          || `Join ${first} on One More. Pick a challenge, post video proof every day, keep the streak alive.`;
         const picture = pictureOf(profile);
         const image = picture
           ? (picture.startsWith("http") ? picture : `${url.origin}${picture}`)
@@ -1565,7 +1659,7 @@ export default {
         const page = HTML
           .replace("<title>One More</title>", `<title>${escHtml(title)}</title>`)
           .replace(
-            '<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every night. No video, no day.">',
+            '<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every day. No video, no day.">',
             `<meta name="description" content="${escHtml(description)}">\n${og}`
           );
         return withSecurity(new Response(page, {

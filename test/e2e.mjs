@@ -146,12 +146,25 @@ check("unknown challenge is 404", r.res.status === 404);
 r = await upload(fawaz, challengeId, "fawaz-take-2", "better angle");
 check("replace today's video", r.res.ok && r.data.replaced === true && r.data.id === proofId);
 
-// Friend posts, streak becomes 1.
+// Friend posts. Posted is not enough: approval makes the day count.
 r = await upload(friend, challengeId, "friend-take-1", "");
-check("friend uploads video", r.res.status === 201);
+check("friend uploads video", r.res.status === 201 && r.data.status === "pending");
+const friendProofId = r.data.id;
 r = await fawaz.json(`/api/challenges/${challengeId}`);
-check("streak is 1 when everyone posted", r.data.streak === 1);
-check("both done today", r.data.members.every((m) => m.postedToday));
+check("streak still 0 while approval pending", r.data.streak === 0);
+check("both posted, both pending", r.data.members.every((m) => m.postedToday && m.pendingToday));
+check("pending approval listed for opponent", r.data.pendingApprovals.length === 1);
+r = await fawaz.json(`/api/proofs/${proofId}/approve`, { method: "POST", json: {} });
+check("cannot approve own proof", r.res.status === 400);
+r = await stranger.json(`/api/proofs/${proofId}/approve`, { method: "POST", json: {} });
+check("signed-out cannot approve", r.res.status === 401);
+r = await friend.json(`/api/proofs/${proofId}/approve`, { method: "POST", json: {} });
+check("friend approves Fawaz proof", r.res.ok && r.data.status === "approved");
+r = await fawaz.json(`/api/proofs/${friendProofId}/approve`, { method: "POST", json: {} });
+check("Fawaz approves friend proof", r.res.ok && r.data.status === "approved");
+r = await fawaz.json(`/api/challenges/${challengeId}`);
+check("streak is 1 when everyone approved", r.data.streak === 1);
+check("both approved today", r.data.members.every((m) => m.approvedToday));
 check("reps done counted", r.data.members.every((m) => m.repsDone === 1));
 
 // History shows today with both proofs.
@@ -278,6 +291,11 @@ check("feed contains alice proof", Boolean(feedAlice)
   && feedAlice.dayDate === todayLagos && feedAlice.reps === 1, JSON.stringify(feedAlice));
 const feedBob = r.data.proofs.find((p) => p.id === bobProofId);
 check("feed marks my own proof", Boolean(feedBob) && feedBob.isMe === true && feedBob.kudosByMe === false);
+
+// Approvals make the day count.
+check("feed proof pending with approve for opponent", feedAlice.status === "pending" && feedAlice.canApprove === true);
+await bob.json(`/api/proofs/${aliceProofId}/approve`, { method: "POST", json: {} });
+await alice.json(`/api/proofs/${bobProofId}/approve`, { method: "POST", json: {} });
 
 // Challenge state extensions.
 r = await alice.json(`/api/challenges/${abId}`);
@@ -519,7 +537,7 @@ check("homepage has nosniff and referrer policy", hres.headers.get("x-content-ty
 check("homepage has frame and permissions policy", hres.headers.get("x-frame-options") === "DENY"
   && (hres.headers.get("permissions-policy") || "").includes("camera=(self)"));
 const homeHtml = await hres.text();
-check("landing copy is short", homeHtml.includes("Challenge a friend to anything. Post video proof every night."));
+check("landing copy is short", homeHtml.includes("Pick a challenge. Post proof every day. Keep the streak."));
 check("no inline event handlers in page", !/onerror=|onclick=/.test(homeHtml));
 hres = await fetch(base + "/privacy");
 check("privacy has security headers", hres.headers.get("x-content-type-options") === "nosniff"
@@ -667,6 +685,31 @@ check("icon long immutable cache", (hres.headers.get("cache-control") || "").inc
 hres = await fetch(base + "/sw.js");
 const swText = await hres.text();
 check("service worker precaches shell, skips api", swText.includes("addAll(SHELL)")
-  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v7"));
+  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v8"));
 
-console.log(`\nAll ${passed} e2e checks passed including bug report and caching.`);
+// ---- v6: chat ----
+r = await dana.json(`/api/chat/${fayRow.userId}`, { method: "POST", json: { body: "Day one done. Your turn <b>friend</b>" } });
+check("chat send to friend", r.res.status === 201, JSON.stringify(r.data));
+r = await fay.json("/api/friends");
+check("unread badge counts", r.data.unreadTotal >= 1, JSON.stringify(r.data.unreadTotal));
+r = await fay.json(`/api/chat/${danaRow.userId}`);
+check("chat history loads", r.res.ok && r.data.messages.length >= 1
+  && r.data.messages.at(-1).body.includes("Day one done"));
+r = await fay.json("/api/friends");
+check("unread cleared after reading", r.data.unreadTotal === 0);
+r = await eli.json(`/api/chat/${danaRow.userId}`, { method: "POST", json: { body: "hello stranger" } });
+check("non-friend cannot chat", r.res.status === 404);
+r = await dana.json(`/api/chat/${fayRow.userId}`, { method: "POST", json: { body: "x".repeat(1001) } });
+check("overlong chat refused", r.res.status === 400);
+
+// Solo challenge proof counts on posting.
+r = await eli.json("/api/challenges", { method: "POST", json: {
+  name: "Solo reading", activity: "reading", unit: "pages", startDate: todayLagos,
+  startReps: 5, dailyIncrease: 1, durationDays: 7, timezone: "Africa/Lagos" } });
+const soloId = r.data.id;
+r = await upload(eli, soloId, "solo-take", "");
+check("solo proof auto-approved", r.res.status === 201 && r.data.status === "approved", JSON.stringify(r.data));
+r = await eli.json(`/api/challenges/${soloId}`);
+check("solo streak counts and solo flagged", r.data.streak === 1 && r.data.solo === true);
+
+console.log(`\nAll ${passed} e2e checks passed including approvals and chat.`);

@@ -14,7 +14,7 @@ test("landing headline is about friends and streaks, not push-ups only", () => {
   assert.match(HTML, /Keep a streak with your friends/);
   assert.doesNotMatch(HTML, /One push-up today/);
   assert.doesNotMatch(HTML, /365 on the last day/);
-  assert.match(HTML, /Challenge a friend to anything/);
+  assert.match(HTML, /Pick a challenge\. Post proof every day/);
 });
 
 test("smiley flame logo is present in page, icon and manifest", () => {

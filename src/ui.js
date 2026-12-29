@@ -6,7 +6,7 @@
 export const MANIFEST = JSON.stringify({
   name: "One More",
   short_name: "One More",
-  description: "Keep a streak with your friends. Any challenge, video proof every night. No video, no day.",
+  description: "Keep a streak with your friends. Any challenge, video proof every day. No video, no day.",
   start_url: "/",
   display: "standalone",
   background_color: "#FFF6E9",
@@ -29,7 +29,7 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 <circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></g></svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v7";
+const CACHE = "one-more-v8";
 const SHELL = ["/", "/icon.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -76,7 +76,7 @@ export const HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>One More</title>
-<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every night. No video, no day.">
+<meta name="description" content="Keep a streak with your friends. Any challenge, video proof every day. No video, no day.">
 <meta name="theme-color" content="#FF8A1E">
 <link rel="preconnect" href="https://accounts.google.com">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -318,7 +318,9 @@ export const HTML = `<!DOCTYPE html>
   .profile-head{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:8px 0 2px}
   .name-edit{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
 
-  /* ---------- record ---------- */
+  
+
+/* ---------- record ---------- */
   .camera-area{border:2px dashed var(--line);border-radius:24px;background:var(--bg-2);padding:36px 22px;text-align:center}
   .camera-area .cam-ic{width:84px;height:84px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;margin:0 auto 18px;box-shadow:0 10px 26px rgba(255,107,44,.4)}
   .camera-area .cam-ic svg{width:38px;height:38px;stroke-width:2.1}
@@ -579,6 +581,37 @@ export const HTML = `<!DOCTYPE html>
   .progress-fill{transition:width var(--dur-slow) var(--ease-standard)}
   .logo{min-height:44px}
   .landing-top a.muted{display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
+
+  .how-diagram{display:flex;align-items:stretch;gap:6px;margin-top:4px}
+  .how-step{flex:1;background:#FFF;border:1.5px solid var(--line-soft);border-radius:20px;padding:16px 8px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px}
+  .how-step .how-ic{width:48px;height:48px;border-radius:16px;background:var(--accent-soft);color:var(--accent-2);display:flex;align-items:center;justify-content:center}
+  .how-step .how-ic svg{width:26px;height:26px}
+  .how-step strong{font-size:14.5px;line-height:1.25}
+  .how-step span:last-child{font-size:12.5px;color:var(--muted);line-height:1.3}
+  .how-arrow{align-self:center;color:var(--faint);flex:none}
+  .how-arrow svg{width:18px;height:18px}
+  .landing-footer{display:flex;justify-content:center;gap:26px;margin-top:34px;padding-top:18px;border-top:1.5px solid var(--line-soft)}
+  .landing-footer a{color:var(--muted);font-weight:700;font-size:14px;display:inline-flex;align-items:center;min-height:44px}
+  @media(max-width:899px){.how-wrap{order:3}.hero .how-diagram{margin-top:0}}
+  .approve-btn{background:#2F9E44;border-color:#2F9E44;color:#FFF;min-height:48px}
+  .status-chip{display:inline-flex;align-items:center;gap:6px;font-weight:800;font-size:13px;padding:7px 12px;border-radius:999px}
+  .status-chip.pending{background:#FFF3BF;color:#5C4300;border:1.5px solid #F1D36B}
+  .status-chip.approved{background:var(--good-soft);color:var(--good);border:1.5px solid #B2DFBC}
+  .status-chip.expired{background:var(--bad-soft);color:var(--bad);border:1.5px solid #F3B8B2}
+  .unread-badge{background:#E8590C;color:#FFF;font-size:11px;font-weight:850;min-width:20px;height:20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px}
+  .chat-wrap{display:flex;flex-direction:column;gap:10px;padding-bottom:8px;flex:1;justify-content:flex-end}
+  .chat-page{display:flex;flex-direction:column;min-height:calc(100dvh - 220px)}
+  .chat-msg{max-width:78%;padding:11px 15px;border-radius:20px;line-height:1.4;word-wrap:break-word}
+  .chat-msg.mine{align-self:flex-end;background:linear-gradient(135deg,#FF7A1A,#FF922B);color:var(--accent-ink);border-bottom-right-radius:6px;font-weight:600}
+  .chat-msg.theirs{align-self:flex-start;background:#FFF;border:1.5px solid var(--line-soft);border-bottom-left-radius:6px}
+  .chat-time{font-size:11px;opacity:.75;margin-top:4px;display:block}
+  .chat-bar{position:sticky;bottom:calc(var(--nav-h) + 22px + env(safe-area-inset-bottom));display:flex;gap:10px;background:var(--bg-2);padding:10px;border:1.5px solid var(--line-soft);border-radius:22px;box-shadow:var(--shadow-sm)}
+  .chat-bar .input{flex:1;min-height:48px}
+  .cal-cell.done{background:linear-gradient(145deg,#FF7A1A,#E8590C);border-color:#D9480F;color:#FFF}
+  .cal-cell.done svg{color:#FFF}
+  .cal-cell.pending{background:#FFF3BF;border-color:#F1D36B;color:#5C4300}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;font-weight:700;color:var(--muted)}
+  .legend .sw{width:16px;height:16px;border-radius:5px;display:inline-block;vertical-align:-3px;margin-right:6px}
   .streak-pill{text-decoration:none}
   .streak-pill:hover{text-decoration:none;background:var(--accent-soft)}
   /* phone landing: hero, then create account, then how it works */
@@ -902,7 +935,7 @@ function inviteCardHtml() {
   var url = myInviteUrl();
   if (!url) return "";
   var wa = "https://wa.me/?text=" + encodeURIComponent(
-    "I want to challenge you on One More. Pick a challenge with me, post video proof every night, keep the streak alive: " + url);
+    "I want to challenge you on One More. Pick a challenge with me, post video proof every day, keep the streak alive: " + url);
   return '<section class="invite-card"><div class="row"><span style="color:var(--accent-2);display:flex">' + icon("userPlus", "lg") + "</span>" +
     '<div class="grow"><h2>Your invite link</h2>' +
     '<p class="muted small" style="margin-top:3px">Send this to a friend. They make an account, you become friends, and you can challenge each other.</p></div></div>' +
@@ -918,7 +951,7 @@ function wireInviteCard(root) {
   });
   (root || document).querySelectorAll("[data-share-my-invite]").forEach(function (btn) {
     btn.onclick = function () {
-      shareInvite(myInviteUrl(), "I want to challenge you on One More. Post video proof every night and keep the streak alive.");
+      shareInvite(myInviteUrl(), "I want to challenge you on One More. Post video proof every day and keep the streak alive.");
     };
   });
 }
@@ -1031,6 +1064,14 @@ function proofCardHtml(p, opts) {
     '<div class="video-wrap"><video preload="metadata" playsinline src="/api/proofs/' + encodeURIComponent(p.id) + '/video" aria-label="Proof video from ' + esc(p.name) + '"></video>' +
     '<button class="play-overlay" data-play aria-label="Play video from ' + esc(p.name) + '"><span class="play-circle">' + icon("play") + "</span></button></div>" +
     '<div class="proof-foot"><p class="proof-note">' + esc(p.note || "") + "</p>" +
+    (p.status === "approved"
+      ? '<span class="status-chip approved">' + flameSvg() + "Approved</span>"
+      : p.status === "pending"
+        ? (p.canApprove
+          ? '<button class="btn approve-btn" data-approve="' + esc(p.id) + '">' + icon("check", "sm") + "Approve</button>"
+          : '<span class="status-chip pending">' + icon("clock", "sm") + "Waiting for approval</span>")
+        : p.status === "expired"
+          ? '<span class="status-chip expired">Not approved in time</span>' : "") +
     '<button class="kudos-btn" data-kudos="' + esc(p.id) + '" aria-pressed="' + (p.kudosByMe ? "true" : "false") + '" aria-label="Give kudos to ' + esc(p.name) + '">' +
     icon("heart") + '<span data-kudos-count>' + fmt(p.kudosCount || 0) + "</span></button></div></article>";
 }
@@ -1042,6 +1083,15 @@ function wireProofCards(root) {
       video.controls = true;
       video.play().catch(function () {});
       video.onclick = function () { if (video.paused) video.play().catch(function () {}); else video.pause(); };
+    };
+  });
+  (root || document).querySelectorAll("[data-approve]").forEach(function (btn) {
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = "Approving...";
+      api("/api/proofs/" + encodeURIComponent(btn.getAttribute("data-approve")) + "/approve",
+        { method: "POST", json: {} })
+        .then(function () { toast("Approved. That day counts."); vibrate([15, 40, 15]); route(); })
+        .catch(function (err) { btn.disabled = false; btn.textContent = "Approve"; toast(err.message, true); });
     };
   });
   (root || document).querySelectorAll("[data-kudos]").forEach(function (btn) {
@@ -1117,9 +1167,25 @@ function renderShell() {
   if (sideFlame) { sideFlame.style.width = "34px"; sideFlame.style.height = "34px"; sideFlame.style.fill = "var(--accent)"; }
   markNav();
 }
+function updateUnreadBadge(total) {
+  document.querySelectorAll('[data-nav="friends"]').forEach(function (a) {
+    var old = a.querySelector(".unread-badge");
+    if (old) old.remove();
+    if (total) {
+      var badge = document.createElement("span");
+      badge.className = "unread-badge";
+      badge.textContent = total;
+      badge.style.position = "absolute";
+      badge.style.top = "2px";
+      badge.style.right = "calc(50% - 26px)";
+      a.style.position = "relative";
+      a.appendChild(badge);
+    }
+  });
+}
 function markNav() {
   var r = currentRoute();
-  var active = r.name === "challenge" ? "home" : r.name;
+  var active = r.name === "challenge" ? "home" : r.name === "chat" ? "friends" : r.name;
   document.querySelectorAll("[data-nav]").forEach(function (a) {
     var on = a.getAttribute("data-nav") === active;
     a.classList.toggle("active", on);
@@ -1211,7 +1277,8 @@ function memberStateHtml(c, m) {
   var badge;
   if (m.out) badge = '<span class="state-badge out"><span class="dot">' + icon("x") + "</span>Out</span>";
   else if (phase === "before") badge = '<span class="state-badge">Waiting for day 1</span>';
-  else if (m.postedToday) badge = '<span class="state-badge done"><span class="dot">' + icon("check") + "</span>Done</span>";
+  else if (m.approvedToday) badge = '<span class="state-badge done"><span class="dot">' + icon("check") + "</span>Approved</span>";
+  else if (m.pendingToday) badge = '<span class="status-chip pending">' + icon("clock", "sm") + "Waiting for approval</span>";
   else badge = '<span class="state-badge"><span class="dot">' + icon("clock") + "</span>Not yet</span>";
   return '<div class="member-state">' + avatarHtml(m, "sm") +
     '<div class="grow" style="min-width:0"><div class="member-name">' + esc(m.name) + (m.isMe ? ' <span class="faint small">(you)</span>' : "") + "</div>" +
@@ -1231,6 +1298,7 @@ function viewHome() {
   }
   Promise.all([refreshChallenges(), api("/api/feed").catch(function () { return { proofs: [] }; }), api("/api/friends").catch(function () { return { friends: [] }; })])
     .then(function (results) {
+      updateUnreadBadge(results[2] && results[2].unreadTotal);
       cacheWrite("home", {
         summaries: summaries, primary: primary,
         feed: results[1].proofs || [], friends: (results[2] && results[2].friends) || []
@@ -1247,12 +1315,12 @@ function drawHome(feed, friends) {
   main += '<section class="home-hero"><div class="greeting">' + avatarHtml(me.user) +
     '<div class="grow"><h1>' + greetingWord() + ", " + esc(firstName(me.user.name)) + "</h1>" +
     '<p class="muted small">' + (c && phaseOf(c) === "active"
-      ? "Day " + c.dayNumber + ". " + esc(owedText(c.repsToday, c)) + " before midnight."
+      ? "Day " + c.dayNumber + ". " + esc(owedText(c.repsToday, c)) + " today."
       : "Keep the streak alive with your friends.") + "</p></div></div></section>";
 
   if (c && c.nudgesForMe && c.nudgesForMe.length) {
     main += c.nudgesForMe.map(function (n) {
-      return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post today's video before midnight.</span></div>";
+      return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post your video for today.</span></div>";
     }).join("");
     api("/api/challenges/" + encodeURIComponent(c.id) + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
   }
@@ -1263,8 +1331,18 @@ function drawHome(feed, friends) {
     var nowTime = new Date().toTimeString().slice(0, 5);
     if (meMember && !meMember.postedToday && nowTime >= reminder) {
       main += '<div class="nudge-banner">' + icon("bell") +
-        "<span>Your reminder: today's video is not in yet. Post it before midnight.</span></div>";
+        "<span>Your reminder: today's video is not in yet. Post it before the day ends.</span></div>";
     }
+  }
+  if (c && c.pendingApprovals && c.pendingApprovals.length) {
+    main += c.pendingApprovals.map(function (a) {
+      return '<div class="nudge-banner">' + icon("check") + "<span><strong>" + esc(a.name) +
+        "</strong> posted proof. Watch it below and approve it so the day counts.</span></div>";
+    }).join("");
+  }
+  if (c && c.solo && phaseOf(c) === "active") {
+    main += '<div class="nudge-banner">' + icon("users") +
+      "<span>It is just you in this challenge, so your proof counts when you post. Invite someone to hold you accountable.</span></div>";
   }
   var stripFriends = (friends || []).filter(function (f) { return f.isFriend; });
   if (stripFriends.length) {
@@ -1278,9 +1356,11 @@ function drawHome(feed, friends) {
   }
   if (!summaries || !summaries.length) {
     main += '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
-      "<h2>No challenge yet</h2>" +
-      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Push-ups, coding, reading, anything. Start a challenge and send your friend the invite link, or join theirs with a code.</p>' +
-      '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
+      "<h2>Invite a friend to start your streak</h2>" +
+      '<p class="muted" style="margin:10px auto 6px;max-width:420px">It takes two of you. You post proof every day, you approve each other, the streak grows.</p>' +
+      '<p class="faint small" style="margin-bottom:18px">Your streak is 0 for now. That changes on day 1.</p>' +
+      inviteCardHtml() +
+      '<div class="two-actions" style="max-width:440px;margin:18px auto 0">' +
       '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
       '<button class="btn big" data-join>Join with code</button></div></div>';
   } else {
@@ -1327,6 +1407,7 @@ function drawHome(feed, friends) {
   });
   wireProofCards(view);
   wireCreateJoin(view);
+  wireInviteCard(view);
   view.querySelectorAll("[data-copy-invite]").forEach(function (btn) {
     btn.onclick = function () {
       var input = btn.parentElement.querySelector("[data-invite-input]");
@@ -1342,14 +1423,14 @@ function streakCardHtml(c, compact) {
   var hourglass = "";
   if (phase === "active" && c.msToMidnight < 4 * 3600 * 1000 && notPosted.length) {
     var names = notPosted.map(function (m) { return m.isMe ? "You" : firstName(m.name); }).join(" and ");
-    hourglass = '<div class="hourglass-note">' + icon("hourglass") + "<span>Under 4 hours to midnight and " +
+    hourglass = '<div class="hourglass-note">' + icon("hourglass") + "<span>Under 4 hours left today and " +
       esc(names) + (notPosted.length === 1 && !notPosted[0].isMe ? " has" : " have") +
       " not posted. The streak is on the line.</span></div>";
   }
   var title = phase === "before" ? "Streak starts " + shortDate(c.startDate)
     : c.streak === 1 ? "1 day streak" : fmt(c.streak) + " day streak";
   var sub = phase === "before" ? "Post on day 1 and the flame lights."
-    : "Everyone posted, every day. Best so far: " + fmt(c.bestStreak || c.streak) + ".";
+    : "Post and approve each other every day. Best so far: " + fmt(c.bestStreak || c.streak) + ".";
   return '<section class="streak-card" aria-label="Your streak"><div class="streak-top">' +
     '<div class="streak-flame">' + flameSvg() + '<span class="count">' + fmt(c.streak) + "</span></div>" +
     '<div class="grow" style="min-width:0"><h2 style="font-size:22px">' + esc(title) + "</h2>" +
@@ -1394,7 +1475,7 @@ function todayCardHtml(c) {
     '<div class="reps-huge">' + fmt(c.repsToday) + "</div>" +
     '<p style="font-weight:750;font-size:18px">' + esc(owedUnitLine(c)) + "</p></div>" +
     ringHtml(c.dayNumber, c.durationDays) + "</div>" +
-    '<p class="countdown">' + icon("clock") + '<span>Video in before midnight. <span class="time" data-countdown></span> left</span></p>' +
+    '<p class="countdown">' + icon("clock") + '<span>Post your video for today. <span class="time" data-countdown></span> left</span></p>' +
     '<div class="member-states">' + (c.members || []).map(function (m) { return memberStateHtml(c, m); }).join("") + "</div>" +
     action + "</section>";
 }
@@ -1430,7 +1511,7 @@ function openCreateSheet(opponent) {
   var sheet = openSheet(
     sheetHead("Create a challenge") +
     '<div id="create-step-1">' +
-    '<p class="muted small">What is the challenge? Pick one, or make your own. Proof is still a video every night.</p>' +
+    '<p class="muted small">What is the challenge? Pick one, or make your own. Proof is still a video every day.</p>' +
     '<p class="step-note">Step 1 of 2</p>' +
     '<div class="preset-grid">' + CHALLENGE_PRESETS.map(function (preset) {
       return '<button type="button" class="preset" style="' + typeStyle({ activity: preset.activity || preset.label }) + '" data-preset="' + preset.id + '" aria-pressed="false">' +
@@ -1461,7 +1542,7 @@ function openCreateSheet(opponent) {
     '<select class="input" id="f-opponent"><option value="">Invite link only, I will send it myself</option></select>' +
     '<p class="faint tiny" style="margin-top:6px">Pick a friend and they get an invite in the app to accept.</p></div>' +
     '<div><label class="field" for="f-stake">What the loser owes</label><input class="input" id="f-stake" value="Loser buys dinner, winner picks the place" maxlength="140"></div>' +
-    '<div><label class="field" for="f-tz">Timezone for the midnight deadline</label>' +
+    '<div><label class="field" for="f-tz">Timezone for the daily deadline</label>' +
     '<select class="input" id="f-tz"><option selected>Africa/Lagos</option><option>Africa/Accra</option><option>Europe/London</option><option>America/New_York</option><option>Asia/Dubai</option><option>UTC</option></select></div>' +
     '<p class="muted small" id="f-total"></p><div id="f-error"></div>' +
     '<button type="submit" class="btn primary big block" id="f-submit">Create challenge</button>' +
@@ -1604,6 +1685,7 @@ function viewFriends() {
   if (cached) { drawFriends(cached.data); noteStale(cached); }
   else view.innerHTML = skeletonView("list");
   api("/api/friends").then(function (data) {
+    updateUnreadBadge(data.unreadTotal);
     cacheWrite("friends", data);
     if (currentRoute().name !== "friends") return;
     drawFriends(data);
@@ -1659,6 +1741,9 @@ function drawFriends(data) {
           ? '<span class="chip warn">' + flameSvg() + fmt(f.streak) + " day streak</span>" : "";
         var actions = "";
         if (f.isFriend) {
+          actions += '<a class="btn small-btn" href="#/chat/' + encodeURIComponent(f.userId) + '">' +
+            icon("message", "sm") + "Chat" +
+            (f.unread ? ' <span class="unread-badge">' + fmt(f.unread) + "</span>" : "") + "</a>";
           actions += '<button class="btn primary small-btn" data-challenge-friend="' + esc(f.userId) +
             '" data-friend-name="' + esc(f.name) + '">' + icon("target", "sm") + "Challenge</button>";
         } else {
@@ -1759,6 +1844,64 @@ function drawFriends(data) {
 /* ---------- record ---------- */
 var recordFile = null;
 var recordUrl = null;
+/* ---------- friends chat ---------- */
+var chatTimer = null;
+function stopChatPoll() { if (chatTimer) { clearInterval(chatTimer); chatTimer = null; } }
+function viewChat(friendId) {
+  var view = document.getElementById("view");
+  view.innerHTML = skeletonView("list");
+  function load(scroll) {
+    return api("/api/chat/" + encodeURIComponent(friendId)).then(function (data) {
+      if (currentRoute().name !== "chat") { stopChatPoll(); return; }
+      drawChat(friendId, data, scroll);
+    });
+  }
+  load(true).catch(function (err) { errorView(err, function () { viewChat(friendId); }); });
+  stopChatPoll();
+  chatTimer = setInterval(function () {
+    if (currentRoute().name !== "chat") { stopChatPoll(); return; }
+    if (document.activeElement && document.activeElement.id === "chat-input"
+      && document.activeElement.value) return;
+    load(false).catch(function () {});
+  }, 8000);
+}
+function drawChat(friendId, data, scroll) {
+  var view = document.getElementById("view");
+  var f = data.friend;
+  var msgs = data.messages || [];
+  var list = msgs.length
+    ? msgs.map(function (m) {
+        return '<div class="chat-msg ' + (m.mine ? "mine" : "theirs") + '">' + esc(m.body) +
+          '<span class="chat-time">' + esc(timeAgo(m.createdAt)) + "</span></div>";
+      }).join("")
+    : '<div class="card empty"><div class="empty-ic">' + mascotSvg() + "</div>" +
+      "<h3>Say hello to " + esc(firstName(f.name)) + "</h3>" +
+      '<p class="muted small" style="margin-top:8px">Talk about the challenge, or just check in. A nudge with words.</p></div>';
+  view.innerHTML = '<div class="stack chat-page" style="gap:14px">' +
+    '<div class="row"><a class="icon-btn" href="#/friends" aria-label="Back to Friends">' + icon("chevL") + "</a>" +
+    avatarHtml(f, "sm") +
+    '<div class="grow"><h1 style="font-size:21px">' + esc(f.name) + "</h1>" +
+    (f.username ? '<p class="faint small">@' + esc(f.username) + "</p>" : "") + "</div>" +
+    '<button class="btn small-btn secondary" id="chat-report">Report a problem</button></div>' +
+    '<div class="chat-wrap" id="chat-list">' + list + "</div>" +
+    '<form class="chat-bar" id="chat-form"><input class="input" id="chat-input" maxlength="1000" ' +
+    'placeholder="Message ' + esc(firstName(f.name)) + '" autocomplete="off" aria-label="Message">' +
+    '<button class="btn primary" type="submit" id="chat-send">Send</button></form></div>';
+  if (scroll) window.scrollTo(0, document.body.scrollHeight);
+  document.getElementById("chat-report").onclick = function () { openBugSheet("Friends"); };
+  document.getElementById("chat-form").onsubmit = function (e) {
+    e.preventDefault();
+    var input = document.getElementById("chat-input");
+    var text = input.value.trim();
+    if (!text) return;
+    var btn = document.getElementById("chat-send");
+    btn.disabled = true;
+    api("/api/chat/" + encodeURIComponent(friendId), { method: "POST", json: { body: text } })
+      .then(function () { input.value = ""; btn.disabled = false; viewChat(friendId); })
+      .catch(function (err) { btn.disabled = false; toast(err.message, true); });
+  };
+}
+
 function viewRecord() {
   var view = document.getElementById("view");
   view.innerHTML = skeletonView("list");
@@ -1776,7 +1919,7 @@ function drawRecord() {
     view.innerHTML = '<div class="stack"><h1>Record proof</h1>' +
       '<div class="card empty"><div class="empty-ic">' + icon("camera", "lg") + "</div>" +
       "<h2>No challenge yet</h2>" +
-      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Create a challenge or join your friend\\'s first. Then this is where you post your video every night.</p>' +
+      '<p class="muted" style="margin:10px auto 22px;max-width:420px">Create a challenge or join your friend\\'s first. Then this is where you post your video every day.</p>' +
       '<div class="two-actions" style="max-width:440px;margin:0 auto">' +
       '<button class="btn primary big" data-create>' + icon("plus", "sm") + "Create challenge</button>" +
       '<button class="btn big" data-join>Join with code</button></div></div></div>';
@@ -2031,8 +2174,11 @@ function drawHistory() {
     else if (dateStr > today) { cls += " future"; label += ", upcoming"; }
     else if (entry) {
       var posted = (entry.members || []).filter(function (m) { return m.proof; }).length;
+      var approved = (entry.members || []).filter(function (m) { return m.proof && m.proof.status === "approved"; }).length;
+      var pending = (entry.members || []).some(function (m) { return m.proof && m.proof.status === "pending"; });
       var total = (entry.members || []).length;
-      if (total && posted === total) { cls += " done"; mark = icon("check"); label += ", everyone posted"; }
+      if (total && approved === total) { cls += " done"; mark = flameSvg(); label += ", streak day, everyone approved"; }
+      else if (pending) { cls += " pending"; mark = icon("clock"); label += ", waiting for approval"; }
       else if (posted > 0) { cls += " partial"; mark = icon("clock"); label += ", some posted"; }
       else if (dateStr === today) { label += ", today, nothing posted yet"; }
       else { cls += " missed"; mark = icon("x"); label += ", missed"; }
@@ -2060,10 +2206,11 @@ function drawHistory() {
     "<h2>" + esc(monthName) + "</h2>" +
     '<button class="icon-btn" id="cal-next" aria-label="Next month"' + (historyState.month >= endMonth ? " disabled style=\\"opacity:.35\\"" : "") + ">" + icon("chevR") + "</button></div>" +
     '<div class="cal-grid">' + cells + "</div>" +
-    '<div class="cal-legend"><span style="color:var(--good)">' + icon("check") + 'Everyone posted</span>' +
-    '<span style="color:var(--accent-2)">' + icon("clock") + 'Some posted</span>' +
-    '<span style="color:var(--bad)">' + icon("x") + "Missed</span>" +
-    "<span>Ring is today</span></div></section></div>";
+    '<div class="legend" style="margin-top:16px">' +
+    '<span><span class="sw" style="background:linear-gradient(145deg,#FF7A1A,#E8590C)"></span>Streak day</span>' +
+    '<span><span class="sw" style="background:#FFF3BF;border:1.5px solid #F1D36B"></span>Waiting for approval</span>' +
+    '<span><span class="sw" style="background:#FFF;border:1.5px solid var(--line)"></span>Missed or coming</span></div>' +
+    '<p class="faint small" style="margin-top:10px">A day counts when everyone posted and approved each other. Your friend has 24 hours to approve.</p></section></div>';
   view.querySelectorAll(".stat-tile svg").forEach(function (s) {
     if (!s.classList.contains("ic")) { s.style.width = "24px"; s.style.height = "24px"; s.style.fill = "var(--accent)"; }
   });
@@ -2096,7 +2243,7 @@ function openDaySheet(day) {
       return proofCardHtml({
         id: m.proof.id, name: m.name, picture: m.picture, isMe: me.user && m.userId === me.user.id,
         activity: activityOf(c), unit: unitOf(c),
-        reps: day.reps, note: m.proof.note, kudosCount: m.proof.kudosCount, kudosByMe: m.proof.kudosByMe
+        reps: day.reps, note: m.proof.note, kudosCount: m.proof.kudosCount, kudosByMe: m.proof.kudosByMe, status: m.proof.status, canApprove: m.proof.canApprove
       }, {});
     }).join("") + "</div>";
   var sheet = openSheet(html, "Day " + day.dayNumber + " proof");
@@ -2156,7 +2303,7 @@ function drawProfile(p) {
         '<button class="btn" data-join>Join with code</button></div></div>') +
     '<div class="card flat" style="padding:8px 20px">' +
     '<a href="/privacy" class="row" style="padding:14px 0;color:var(--text);font-weight:700">Privacy<span class="grow"></span><span class="chev" style="color:var(--faint)">' + icon("chevR") + "</span></a>" +
-    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v5</span></div></div>' +
+    '<div class="row" style="padding:14px 0;border-top:1px solid var(--line-soft)"><span class="muted" style="font-weight:650">Version</span><span class="grow"></span><span class="muted">One More v6</span></div></div>' +
     '<div class="card"><h2>Keep the streak going</h2>' +
     '<p class="muted small" style="margin:6px 0 14px">Small things that help on your phone.</p>' +
     '<div class="stack" style="gap:10px">' +
@@ -2388,7 +2535,7 @@ function drawChallenge(c) {
     ", " + esc(c.timezone || "Africa/Lagos") + " time. Total owed: " + esc(owedText(c.totalReps, c)) + " each.</p></div>";
   if (c.nudgesForMe && c.nudgesForMe.length) {
     html += c.nudgesForMe.map(function (n) {
-      return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post today's video before midnight.</span></div>";
+      return '<div class="nudge-banner">' + icon("bell") + "<span>" + esc(n.fromName) + " nudged you. Post your video for today.</span></div>";
     }).join("");
     api("/api/challenges/" + encodeURIComponent(c.id) + "/nudges/seen", { method: "POST", json: {} }).catch(function () {});
   }
@@ -2483,7 +2630,42 @@ function installApp() {
     deferredInstall.userChoice.then(function () { deferredInstall = null; });
     return;
   }
-  toast("Use your browser menu, then Add to Home Screen");
+  var sheet = openSheet(
+    sheetHead("Install One More") +
+    '<div class="celebrate" style="padding-top:6px">' + mascotSvg() + "</div>" +
+    '<p style="text-align:center;font-weight:750">Put One More on your home screen.</p>' +
+    '<p class="muted small" style="text-align:center;margin:8px auto 18px;max-width:340px">' +
+    "On iPhone: tap Share, then Add to Home Screen. On Android: tap the browser menu, then Install app or Add to Home Screen.</p>" +
+    '<button class="btn primary big block" data-close>Got it</button>',
+    "Install One More");
+  sheet.querySelector("[data-close]").onclick = closeSheet;
+}
+var installPromptShown = false;
+function maybeInstallPrompt() {
+  if (installPromptShown) return;
+  installPromptShown = true;
+  try {
+    if (localStorage.getItem("om_install_dismissed")) return;
+    if (window.matchMedia("(display-mode: standalone)").matches) return;
+  } catch (e) { return; }
+  var sheet = openSheet(
+    sheetHead("Install One More") +
+    '<div class="celebrate" style="padding-top:6px">' + mascotSvg() + "</div>" +
+    '<p style="text-align:center;font-weight:750">One tap from your home screen.</p>' +
+    '<p class="muted small" style="text-align:center;margin:8px auto 18px;max-width:340px">' +
+    "Install One More so posting proof every day is fast.</p>" +
+    '<button class="btn primary big block" id="install-yes">Install One More</button>' +
+    '<button class="btn block" id="install-no" style="margin-top:10px">Not now</button>',
+    "Install One More");
+  sheet.querySelector("#install-yes").onclick = function () {
+    localStorage.setItem("om_install_dismissed", "1");
+    closeSheet();
+    setTimeout(installApp, 200);
+  };
+  sheet.querySelector("#install-no").onclick = function () {
+    localStorage.setItem("om_install_dismissed", "1");
+    closeSheet();
+  };
 }
 window.addEventListener("offline", function () {
   toast("You are offline. Videos will not upload until you are back.", true);
@@ -2551,12 +2733,12 @@ function openBugSheet(screen) {
     btn.disabled = true; btn.textContent = "Sending...";
     api("/api/bug-report", { method: "POST", json: {
       message: message, screen: where, contactEmail: email || null,
-      appVersion: "One More v5", page: location.pathname + location.hash,
+      appVersion: "One More v6", page: location.pathname + location.hash,
       userAgent: navigator.userAgent
     }}).then(function (r) {
       var subject = encodeURIComponent("One More bug report: " + where);
       var bodyText = encodeURIComponent(message + "\\n\\nScreen: " + where +
-        "\\nPage: " + location.pathname + location.hash + "\\nApp: One More v5");
+        "\\nPage: " + location.pathname + location.hash + "\\nApp: One More v6");
       var mailto = "mailto:fawazsibrahim@gmail.com?subject=" + subject + "&body=" + bodyText;
       resultBox.innerHTML = '<div class="warn-box" style="margin-bottom:12px">' + icon("check") +
         "<span>" + (r.emailed
@@ -2596,22 +2778,23 @@ function renderSignedOut(invite, userInvite) {
     : "";
   app.innerHTML =
     '<div class="landing"><div class="landing-top">' +
-    '<a class="logo" href="/">' + logoMark() + "One More</a>" +
-    '<a href="/privacy" class="muted small" style="font-weight:700">Privacy</a></div>' +
+    '<a class="logo" href="/">' + logoMark() + "One More</a></div>" +
     inviteHtml +
     '<div class="landing-grid">' + (userInvite ? userInviteHeroHtml(userInvite) : '<section class="hero"><div class="hero-band">' +
     '<div class="hero-mascot">' + mascotSvg() + "</div>") +
     (userInvite ? "" : "<h1>Keep a streak with your friends.</h1>" +
-    '<p class="lede">Challenge a friend to anything. Post video proof every night.</p>') +
+    '<p class="lede">Pick a challenge. Post proof every day. Keep the streak.</p>') +
     (userInvite ? "" : '<div class="type-tiles" aria-label="Challenge ideas">' +
       [["dumbbell","Push-ups","push-ups"],["code","Coding","coding"],["book","Reading","reading"],["target","Gym","gym"],["study","Study","studying"],["run","Running","running"],["pen","Writing","writing"],["plus","Anything","custom"]].map(function (t) {
         return '<span class="type-tile" style="' + typeStyle({ activity: t[2] }) + '">' + icon(t[0]) + t[1] + "</span>";
       }).join("") + "</div></div>") +
-    (userInvite ? "" : '<ul class="how">') +
-    (userInvite ? "" : '<li><span class="how-ic">' + icon("users") + "</span><span><strong>Pick your person.</strong> Start a challenge and send your friend the invite link.</span></li>") +
-    (userInvite ? "" : '<li><span class="how-ic">' + icon("camera") + "</span><span><strong>Post proof every night.</strong> A short video before midnight, or the day does not count.</span></li>") +
-    (userInvite ? "" : '<li><span class="how-ic">' + icon("bell") + "</span><span><strong>Nudge each other.</strong> See who has posted and who is cutting it close.</span></li>") +
-    (userInvite ? "" : '<li><span class="how-ic">' + icon("trophy") + "</span><span><strong>Miss a day and you lose.</strong> You pick the stake together. Loser pays it.</span></li></ul>") +
+    (userInvite ? "" : '<div class="how-wrap"><div class="how-diagram" aria-label="How it works">' +
+      '<div class="how-step"><span class="how-ic">' + icon("users") + '</span><strong>1. Pick a friend</strong><span>Send them your link</span></div>' +
+      '<span class="how-arrow" aria-hidden="true">' + icon("chevR") + "</span>" +
+      '<div class="how-step"><span class="how-ic">' + icon("camera") + '</span><strong>2. Post proof</strong><span>A short video every day</span></div>' +
+      '<span class="how-arrow" aria-hidden="true">' + icon("chevR") + "</span>" +
+      '<div class="how-step"><span class="how-ic">' + flameSvg() + '</span><strong>3. Approve each other</strong><span>Keep the streak alive</span></div></div>' +
+      '<p class="muted small" style="margin-top:12px;text-align:center">Post any time today. Your friend has 24 hours to approve it. Miss a day and you lose.</p></div>') +
     (userInvite ? "" : "</section>") +
     '<section class="card auth-card" aria-label="Create account or sign in">' +
     '<h2 id="auth-title">' + (userInvite ? "Join " + esc(firstName(userInvite.user.name)) + " on One More" : "Create your account") + "</h2>" +
@@ -2638,10 +2821,13 @@ function renderSignedOut(invite, userInvite) {
     '<div id="auth-error"></div>' +
     '<button type="submit" class="btn primary big block" id="auth-submit">Create account</button>' +
     "</div></form>" +
-    '<p class="muted small" style="margin-top:16px">Forgot your password? Sign in with Google or message Fawaz. We cannot email reset links yet.</p>' +
+    '<p class="muted small" style="margin-top:16px">Forgot your password? Sign in with Google.</p>' +
     demo +
-    '<p class="faint tiny" style="margin-top:20px;text-align:center">Your videos are only visible to people in your challenge. <a href="/privacy">Privacy</a> &middot; <a href="#" id="report-bug-link">Report a bug</a></p>' +
-    "</section></div></div>";
+    '<p class="faint tiny" style="margin-top:20px;text-align:center">Only your challenge friends see your videos.</p>' +
+    "</section></div>" +
+    '<footer class="landing-footer"><a href="/privacy">Privacy</a>' +
+    '<a href="mailto:fawazsibrahim@gmail.com">Contact</a>' +
+    '<a href="#" id="report-bug-link">Report a problem</a></footer></div>';
   var heroFlame = app.querySelector(".hero-flame svg");
   if (heroFlame) { heroFlame.style.width = "54px"; heroFlame.style.height = "54px"; }
   app.querySelectorAll(".invite-stat svg").forEach(function (svg) {
@@ -2762,6 +2948,7 @@ function afterSignIn() {
       }
       renderShell();
       route();
+      setTimeout(maybeInstallPrompt, 1200);
       if (invitedBy) {
         toast("You are friends now. Challenge them from the Friends tab.");
       }
@@ -2839,7 +3026,7 @@ function userInviteHeroHtml(data) {
     '<div class="invite-stat"><div class="v">' + fmt(data.challengeCount || 0) + '</div><div class="t">' +
     (data.challengeCount === 1 ? "Challenge" : "Challenges") + "</div></div></div>" +
     '<p class="muted" style="max-width:440px;margin-top:12px">Pick a challenge together. ' +
-    "Post video proof every night. Miss a day and you lose.</p>" +
+    "Post video proof every day. Miss a day and you lose.</p>" +
     "</div></section>";
 }
 function renderUserInvite(username) {
@@ -2966,7 +3153,7 @@ function renderJoin(code) {
       (invite.memberCount === 1 ? " person is" : " people are") + " in so far.</p>" +
       '<p class="muted" style="margin-top:10px">Starts ' + esc(niceDate(invite.startDate)) + ". Day 1 is " + esc(owedText(invite.startReps || 1, invite)) +
       ", then " + (invite.dailyIncrease == null ? 1 : invite.dailyIncrease) + " more " + esc(unitOf(invite)) +
-      " every day for " + fmt(invite.durationDays || 365) + " days. Video proof every night. No video, no day.</p>" +
+      " every day for " + fmt(invite.durationDays || 365) + " days. Video proof every day. No video, no day.</p>" +
       '<p class="muted" style="margin-top:10px">' + esc(invite.stake || "Loser buys dinner, winner picks the place") + ".</p>" +
       '<div id="join-page-error" style="margin-top:16px"></div>' +
       '<button class="btn primary big block" id="join-page-btn" style="margin-top:20px">Join this challenge</button>' +
@@ -3004,6 +3191,7 @@ function renderJoin(code) {
 /* ---------- router ---------- */
 function route() {
   if (!me || !me.user) return;
+  if (currentRoute().name !== "chat") stopChatPoll();
   // A signed-in user never sees the landing or create-account form.
   // If the shell is not on screen (invite or join page), rebuild it.
   if (!document.getElementById("view")) renderShell();
@@ -3018,7 +3206,8 @@ function route() {
     void viewEl.offsetWidth;
     viewEl.classList.add("view-enter");
   }
-  if (r.name === "friends") viewFriends();
+  if (r.name === "chat" && r.arg) viewChat(r.arg);
+  else if (r.name === "friends") viewFriends();
   else if (r.name === "record") viewRecord();
   else if (r.name === "history") viewHistory();
   else if (r.name === "profile") viewProfile();
@@ -3118,7 +3307,7 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 
 <h2>Questions</h2>
 <p>For anything about this page or your data, email <a href="mailto:fawazsibrahim@gmail.com">fawazsibrahim@gmail.com</a>.</p>
-<p class="muted" style="margin-top:34px">One More v5</p>
+<p class="muted" style="margin-top:34px">One More v6</p>
 </main>
 </body>
 </html>`;

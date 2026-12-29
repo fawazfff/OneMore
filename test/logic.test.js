@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   dayNumber, repsForDay, totalReps, endDate, dateInTimezone,
   msUntilMidnight, teamStreak, evaluateMembers,
-  bestStreak, personalStreak, weekOf,
+  bestStreak, personalStreak, weekOf, approvalStatus,
 } from "../src/logic.js";
 
 test("reps owed: day 1 is 1, day 60 is 60, day 365 is 365", () => {
@@ -139,4 +139,13 @@ test("week of a date runs Monday to Sunday", () => {
   assert.equal(weekOf("2026-12-28")[0], "2026-12-28");
   assert.equal(weekOf("2027-01-03")[6], "2027-01-03");
   assert.equal(weekOf("2027-01-03")[0], "2026-12-28");
+});
+
+test("approval window: 24 hours, next-day approval counts, expired does not", () => {
+  const posted = Date.parse("2026-12-29T23:00:00Z");
+  const proof = { created_at: new Date(posted).toISOString(), updated_at: new Date(posted).toISOString(), approved_at: null };
+  assert.equal(approvalStatus(proof, posted + 3600e3), "pending");
+  assert.equal(approvalStatus(proof, posted + 23 * 3600e3), "pending");
+  assert.equal(approvalStatus(proof, posted + 25 * 3600e3), "expired");
+  assert.equal(approvalStatus({ ...proof, approved_at: new Date(posted + 20 * 3600e3).toISOString() }, posted + 99 * 3600e3), "approved");
 });

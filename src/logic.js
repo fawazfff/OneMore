@@ -127,9 +127,12 @@ export function weekOf(dateStr) {
 }
 
 // Work out each member's standing.
-// members: [{ userId, joinedDate, proofDates: [YYYY-MM-DD, ...] }]
-// A member is out if they missed a full day: a date from when they were in
-// (join date or challenge start, whichever is later) up to yesterday with no proof.
+// members: [{ userId, joinedDate, proofDates, pendingDates }]
+// proofDates are approved proof days, the only ones that count.
+// pendingDates are posted but still inside the 24 hour approval window:
+// they do not count yet, but they do not put you out either.
+// A member is out if they missed a full day with no approved proof and
+// nothing still pending approval.
 export function evaluateMembers(members, challenge, todayStr) {
   const { startDate, durationDays = DURATION_DAYS, startReps = 1, dailyIncrease = 1 } = challenge;
   const end = endDate(startDate, durationDays);
@@ -137,10 +140,11 @@ export function evaluateMembers(members, challenge, todayStr) {
 
   const evaluated = members.map((member) => {
     const proofs = new Set(member.proofDates);
+    const pending = new Set(member.pendingDates || []);
     const from = member.joinedDate > startDate ? member.joinedDate : startDate;
     let outDate = null;
     for (let d = from; d <= lastFullDay; d = addDays(d, 1)) {
-      if (!proofs.has(d)) { outDate = d; break; }
+      if (!proofs.has(d) && !pending.has(d)) { outDate = d; break; }
     }
     let repsDone = 0;
     for (const d of proofs) {
@@ -153,7 +157,9 @@ export function evaluateMembers(members, challenge, todayStr) {
       outDate,
       repsDone,
       daysPosted: proofs.size,
-      postedToday: proofs.has(todayStr),
+      postedToday: proofs.has(todayStr) || pending.has(todayStr),
+      approvedToday: proofs.has(todayStr),
+      pendingToday: pending.has(todayStr),
     };
   });
 
@@ -241,4 +247,15 @@ export function unitLabel(activity, unit) {
   const act = String(activity || "push-ups").trim() || "push-ups";
   const un = String(unit || act).trim() || act;
   return un;
+}
+
+// Proof approval: counts when the other person approves, within 24 hours
+// of posting. Solo proofs are auto-approved at upload.
+export const APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+export function approvalStatus(proof, nowMs) {
+  if (!proof) return null;
+  if (proof.approved_at || proof.approvedAt) return "approved";
+  const posted = Date.parse(proof.updated_at || proof.updatedAt || proof.created_at || proof.createdAt);
+  if (Number.isNaN(posted)) return "pending";
+  return nowMs - posted <= APPROVAL_WINDOW_MS ? "pending" : "expired";
 }

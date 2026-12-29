@@ -99,9 +99,9 @@ test("page ships no inline handlers, no em dashes, no loading text", () => {
 
 test("landing copy is the short version and logo goes home signed in", () => {
   assert.match(HTML, /Keep a streak with your friends\./);
-  assert.match(HTML, /Challenge a friend to anything\. Post video proof every night\./);
+  assert.match(HTML, /Pick a challenge\. Post proof every day\. Keep the streak\./);
   assert.match(HTML, /class="logo" href="#\/home"/);
-  assert.match(HTML, /One More v5/);
+  assert.match(HTML, /One More v6/);
 });
 
 test("inline page script parses and bug report UI is present", () => {
