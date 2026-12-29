@@ -4,3 +4,7 @@ SESSION_SECRET=replace-with-any-long-random-string
 # Only needed to test Google sign-in locally (see README). The client ID
 # is public, there is no client secret in this flow.
 # GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+# For e2e forgot-password tests, point Brevo at the local stub the
+# test script runs, so no real email is sent. Test key only.
+# BREVO_API_KEY=test-local-key
+# BREVO_API_BASE_URL=http://127.0.0.1:8799

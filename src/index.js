@@ -13,6 +13,10 @@ import {
   normalizeEmail, isValidEmail, validatePassword, hashPassword, verifyPassword,
 } from "./password.js";
 import { HTML, PRIVACY_HTML, MANIFEST, ICON_SVG, SERVICE_WORKER } from "./ui.js";
+import {
+  RESET_CODE_TTL_MS, RESET_MAX_ATTEMPTS, RESET_GENERIC_MESSAGE,
+  generateResetCode, isResetCodeFormat, resetEmailContent,
+} from "./reset.js";
 import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
 
 const SESSION_DAYS = 30;
@@ -71,7 +75,10 @@ function withSecurity(response, request) {
   const headers = new Headers(response.headers);
   headers.set("content-security-policy", CSP);
   headers.set("x-content-type-options", "nosniff");
-  headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  // The reset link carries the code in its query string, so that page
+  // sends no referrer at all. Everywhere else keeps the normal policy.
+  headers.set("referrer-policy",
+    new URL(request.url).pathname === "/reset" ? "no-referrer" : "strict-origin-when-cross-origin");
   headers.set("x-frame-options", "DENY");
   headers.set("permissions-policy", "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()");
   headers.set("cross-origin-opener-policy", "same-origin-allow-popups");
@@ -438,6 +445,49 @@ async function recordAuthAttempt(env, email, ip, success) {
   ]);
 }
 
+// Counts for keys that span IPs (per email) and IPs that span keys
+// (per IP), used by password reset rate limits.
+async function attemptCountForKey(env, key) {
+  const since = new Date(Date.now() - AUTH_WINDOW_MS).toISOString();
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM auth_attempts WHERE email = ? AND created_at >= ?"
+  ).bind(key, since).first();
+  return row ? row.n : 0;
+}
+async function attemptCountForIp(env, keyPrefix, ip) {
+  const since = new Date(Date.now() - AUTH_WINDOW_MS).toISOString();
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM auth_attempts WHERE ip = ? AND email LIKE ? AND created_at >= ?"
+  ).bind(ip, `${keyPrefix}%`, since).first();
+  return row ? row.n : 0;
+}
+
+// One Brevo sender for bug reports and reset codes. Returns true only
+// when Brevo confirms. BREVO_API_BASE_URL exists so local tests can
+// point at a stub and never send real email; production leaves it unset.
+async function sendBrevoEmail(env, { to, subject, textContent, htmlContent, replyTo }) {
+  if (!env.BREVO_API_KEY) return false;
+  const base = String(env.BREVO_API_BASE_URL || "https://api.brevo.com").replace(/\/+$/, "");
+  if (!/^https:\/\//.test(base) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) return false;
+  try {
+    const res = await fetch(`${base}/v3/smtp/email`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "api-key": env.BREVO_API_KEY },
+      body: JSON.stringify({
+        sender: { name: "One More", email: "fawazsibrahim@gmail.com" },
+        to: [{ email: to }],
+        replyTo: replyTo ? { email: replyTo } : undefined,
+        subject,
+        textContent,
+        htmlContent,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function userByEmail(env, email) {
   return env.DB.prepare("SELECT * FROM users WHERE lower(email) = ?").bind(email).first();
 }
@@ -606,6 +656,128 @@ async function googleLogin(env, request) {
   return startSession(env, request, user, 200, body.inviteUsername);
 }
 
+// ---------- forgot password ----------
+// Same answer whether the email has an account or not, whether it is
+// rate limited, and whether Brevo accepts the email, so this endpoint
+// cannot be used to learn which emails are registered. Only the hash
+// of the code is stored. The code goes out by email and in the reset
+// link in that same email, and nowhere else: never logged, never in a
+// response. Google-only accounts get a code too, and resetting sets a
+// password on that account, so Google and password both work after.
+async function resetCodeHash(env, userId, code) {
+  return sha256(`pwreset:${userId}:${code}:${env.SESSION_SECRET || ""}`);
+}
+
+async function forgotPassword(env, request, url) {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const generic = () => json({ ok: true, message: RESET_GENERIC_MESSAGE });
+  if (!isValidEmail(email)) return generic();
+  const ip = clientIp(request);
+  const emailKey = `pwreset-req:${email}`;
+  const [byEmail, byIp] = await Promise.all([
+    attemptCountForKey(env, emailKey),
+    attemptCountForIp(env, "pwreset-req:", ip),
+  ]);
+  await recordAuthAttempt(env, emailKey, ip, true);
+  if (byEmail >= 5 || byIp >= 30) return generic();
+
+  const user = await userByEmail(env, email);
+  const code = generateResetCode();
+  if (!user) {
+    // Same hashing work as the real path, then the same answer.
+    await resetCodeHash(env, "no-account", code);
+    return generic();
+  }
+  const now = new Date();
+  await env.DB.batch([
+    // A new code kills every older one for this account.
+    env.DB.prepare(
+      "UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL"
+    ).bind(now.toISOString(), user.id),
+    env.DB.prepare(
+      `INSERT INTO password_resets (id, user_id, email, code_hash, attempts, expires_at, used_at, created_at)
+       VALUES (?, ?, ?, ?, 0, ?, NULL, ?)`
+    ).bind(
+      crypto.randomUUID(), user.id, email,
+      await resetCodeHash(env, user.id, code),
+      new Date(now.getTime() + RESET_CODE_TTL_MS).toISOString(),
+      now.toISOString()
+    ),
+    // Old reset rows are no use to anyone. Keep the table small.
+    env.DB.prepare("DELETE FROM password_resets WHERE created_at < ?")
+      .bind(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString()),
+  ]);
+  const content = resetEmailContent({
+    email, code, origin: url.origin, googleOnly: !user.password_hash,
+  });
+  await sendBrevoEmail(env, {
+    to: email,
+    subject: content.subject,
+    textContent: content.textContent,
+    htmlContent: content.htmlContent,
+  });
+  return generic();
+}
+
+async function resetPassword(env, request) {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const code = String(body.code || "").trim();
+  const password = String(body.password || "");
+  if (!isValidEmail(email)) return fail("Enter a valid email address.");
+  if (!isResetCodeFormat(code)) return fail("Enter the 6-digit code from your email.");
+  const passwordError = validatePassword(password);
+  if (passwordError) return fail(passwordError);
+
+  const ip = clientIp(request);
+  const verifyKey = `pwreset-verify:${email}`;
+  if ((await attemptCountForIp(env, "pwreset-verify:", ip)) >= 30) {
+    return fail("Too many tries. Wait 15 minutes and try again.", 429);
+  }
+  await recordAuthAttempt(env, verifyKey, ip, false);
+
+  const wrong = () => fail("That code is wrong or has expired. Check your email or send a new code.", 400);
+  const user = await userByEmail(env, email);
+  if (!user) {
+    await resetCodeHash(env, "no-account", code);
+    return wrong();
+  }
+  const row = await env.DB.prepare(
+    `SELECT * FROM password_resets WHERE user_id = ? AND used_at IS NULL
+     ORDER BY created_at DESC LIMIT 1`
+  ).bind(user.id).first();
+  if (!row) return wrong();
+  const now = new Date();
+  if (new Date(row.expires_at) < now || row.attempts >= RESET_MAX_ATTEMPTS) {
+    await env.DB.prepare("UPDATE password_resets SET used_at = ? WHERE id = ?")
+      .bind(now.toISOString(), row.id).run();
+    return wrong();
+  }
+  const candidate = await resetCodeHash(env, user.id, code);
+  if (!timingSafeEqual(candidate, row.code_hash)) {
+    const attempts = row.attempts + 1;
+    await env.DB.prepare(
+      "UPDATE password_resets SET attempts = ?, used_at = ? WHERE id = ?"
+    ).bind(attempts, attempts >= RESET_MAX_ATTEMPTS ? now.toISOString() : null, row.id).run();
+    return wrong();
+  }
+
+  // Right code: set the new password, burn the code, and sign out
+  // every existing session. Then sign in fresh on this device.
+  const hashed = await hashPassword(password);
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?
+       WHERE id = ?`
+    ).bind(hashed.hash, hashed.salt, hashed.iterations, user.id),
+    env.DB.prepare("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL")
+      .bind(now.toISOString(), user.id),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+  ]);
+  return startSession(env, request, user, 200);
+}
+
 async function demoLogin(env, request) {
   if (env.ALLOW_DEMO_LOGIN !== "1") return fail("Demo login is off.", 404);
   const body = await readJson(request);
@@ -706,34 +878,23 @@ async function api(env, request, url) {
     // Email is best effort and honest: only claim sent when Brevo
     // confirms. The report is saved either way, and the UI always
     // offers a prefilled mailto as the fallback.
-    let emailed = false;
-    if (env.BREVO_API_KEY) {
-      try {
-        const res = await fetch("https://api.brevo.com/v3/smtp/email", {
-          method: "POST",
-          headers: { "content-type": "application/json", "api-key": env.BREVO_API_KEY },
-          body: JSON.stringify({
-            sender: { name: "One More", email: "fawazsibrahim@gmail.com" },
-            to: [{ email: "fawazsibrahim@gmail.com" }],
-            replyTo: contactEmail ? { email: contactEmail } : undefined,
-            subject: `One More bug report: ${screen}`,
-            textContent: [
-              `Screen: ${screen}`,
-              `From: ${report.username ? "@" + report.username : "signed out"}`,
-              contactEmail ? `Contact: ${contactEmail}` : "Contact: not given",
-              `App: ${report.appVersion || "unknown"}`,
-              `Page: ${report.page || "unknown"}`,
-              `Device: ${report.userAgent || "unknown"}`,
-              "",
-              message,
-            ].join("\n"),
-          }),
-        });
-        emailed = res.ok;
-      } catch { emailed = false; }
-      if (emailed) {
-        await env.DB.prepare("UPDATE bug_reports SET emailed = 1 WHERE id = ?").bind(report.id).run().catch(() => {});
-      }
+    const emailed = await sendBrevoEmail(env, {
+      to: "fawazsibrahim@gmail.com",
+      replyTo: contactEmail || null,
+      subject: `One More bug report: ${screen}`,
+      textContent: [
+        `Screen: ${screen}`,
+        `From: ${report.username ? "@" + report.username : "signed out"}`,
+        contactEmail ? `Contact: ${contactEmail}` : "Contact: not given",
+        `App: ${report.appVersion || "unknown"}`,
+        `Page: ${report.page || "unknown"}`,
+        `Device: ${report.userAgent || "unknown"}`,
+        "",
+        message,
+      ].join("\n"),
+    });
+    if (emailed) {
+      await env.DB.prepare("UPDATE bug_reports SET emailed = 1 WHERE id = ?").bind(report.id).run().catch(() => {});
     }
     return json({ ok: true, saved: true, emailed }, 201);
   }
@@ -1586,6 +1747,14 @@ export default {
         if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
         return withSecurity(await passwordLogin(env, request), request);
       }
+      if ((path === "/api/auth/forgot-password" || path === "/auth/forgot-password") && request.method === "POST") {
+        if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
+        return withSecurity(await forgotPassword(env, request, url), request);
+      }
+      if ((path === "/api/auth/reset-password" || path === "/auth/reset-password") && request.method === "POST") {
+        if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
+        return withSecurity(await resetPassword(env, request), request);
+      }
       if (path === "/auth/demo" && request.method === "POST") {
         if (!csrfOk(request)) return withSecurity(fail("Reload the page and try again.", 403), request);
         return withSecurity(await demoLogin(env, request), request);
@@ -1684,6 +1853,12 @@ export default {
       }
       if (path === "/sw.js") {
         return withSecurity(new Response(SERVICE_WORKER, { headers: { "content-type": "text/javascript", "cache-control": "no-cache" } }), request);
+      }
+      if (path === "/reset" && request.method === "GET") {
+        // The query string carries the code. Never cache this page.
+        return withSecurity(new Response(HTML, {
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+        }), request);
       }
       const htmlEtag = etagFor(HTML);
       if (notModified(request, htmlEtag)) {

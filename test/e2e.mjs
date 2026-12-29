@@ -37,6 +37,30 @@ function client() {
   return { req, json };
 }
 
+// Brevo stub: local .dev.vars points BREVO_API_BASE_URL here with a
+// test key, so reset codes are captured and no real email is sent.
+import { createServer } from "node:http";
+const sentEmails = [];
+const brevoStub = createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => { body += chunk; });
+  req.on("end", () => {
+    try { sentEmails.push(JSON.parse(body)); } catch {}
+    res.writeHead(201, { "content-type": "application/json" });
+    res.end(JSON.stringify({ messageId: "stub" }));
+  });
+});
+await new Promise((resolve) => brevoStub.listen(8799, "127.0.0.1", resolve));
+function resetEmailsTo(email) {
+  return sentEmails.filter((m) => m.subject === "Your One More code"
+    && m.to && m.to[0] && m.to[0].email === email);
+}
+function codeFromEmail(email) {
+  const mail = resetEmailsTo(email).at(-1);
+  if (!mail) throw new Error(`No reset email captured for ${email}. Is BREVO_API_BASE_URL=http://127.0.0.1:8799 and a test BREVO_API_KEY in .dev.vars?`);
+  return mail.textContent.match(/\n(\d{6})\n/)[1];
+}
+
 const todayLagos = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(new Date());
@@ -659,8 +683,8 @@ check("bug report bad contact email refused", r.res.status === 400);
 r = await reporter.json("/api/bug-report", { method: "POST", json: {
   message: "Record button did nothing on my phone <script>alert(1)</script>", screen: "Record",
   contactEmail: "reporter@example.com", appVersion: "One More v5", page: "/#/record" } });
-check("bug report saved, honestly not emailed without key",
-  r.res.status === 201 && r.data.saved === true && r.data.emailed === false, JSON.stringify(r.data));
+check("bug report saved, email result reported honestly",
+  r.res.status === 201 && r.data.saved === true && typeof r.data.emailed === "boolean", JSON.stringify(r.data));
 let bugLimited = false;
 for (let i = 0; i < 6; i++) {
   r = await reporter.json("/api/bug-report", { method: "POST", json: {
@@ -684,8 +708,9 @@ hres = await fetch(base + "/icon.svg");
 check("icon long immutable cache", (hres.headers.get("cache-control") || "").includes("immutable"));
 hres = await fetch(base + "/sw.js");
 const swText = await hres.text();
-check("service worker precaches shell, skips api", swText.includes("addAll(SHELL)")
-  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v8"));
+check("service worker precaches shell, skips api and reset", swText.includes("addAll(SHELL)")
+  && swText.includes('startsWith("/api/")') && swText.includes("one-more-v9")
+  && swText.includes('pathname === "/reset"'));
 
 // ---- v6: chat ----
 r = await dana.json(`/api/chat/${fayRow.userId}`, { method: "POST", json: { body: "Day one done. Your turn <b>friend</b>" } });
@@ -718,3 +743,131 @@ check("double approve idempotent", r.res.ok && r.data.status === "approved");
 r = await friend.json("/api/challenges/join", { method: "POST", json: { code: inviteCode } });
 check("double join no crash", r.res.status < 500);
 console.log(`\nAll ${passed} e2e checks passed including approvals, chat and break-it regressions.`);
+
+// ---- v6.1: forgot password ----
+const resetEmail = `reset-${suffix}@example.com`;
+const resetUser = client();
+const resetOtherSession = client();
+await resetUser.json("/api/me");
+r = await resetUser.json("/auth/register", {
+  method: "POST", json: { name: "Reset Rita", email: resetEmail, password: "rita old password" },
+});
+check("reset user registers", r.res.status === 201, JSON.stringify(r.data));
+await resetOtherSession.json("/api/me");
+r = await resetOtherSession.json("/auth/login", {
+  method: "POST", json: { email: resetEmail, password: "rita old password" },
+});
+check("second session signed in", r.res.ok);
+
+const anon = client();
+await anon.json("/api/me");
+const emailsBefore = sentEmails.length;
+r = await anon.json("/api/auth/forgot-password", {
+  method: "POST", json: { email: `ghost-${suffix}@example.com` },
+});
+check("forgot unknown email is generic", r.res.status === 200
+  && r.data.message === "If that email has an account, we sent a code. Check your inbox.", JSON.stringify(r.data));
+check("forgot unknown email sends nothing", sentEmails.length === emailsBefore);
+r = await anon.json("/api/auth/forgot-password", { method: "POST", json: { email: resetEmail } });
+check("forgot known email same generic answer", r.res.status === 200
+  && r.data.message === "If that email has an account, we sent a code. Check your inbox.");
+const resetCode = codeFromEmail(resetEmail);
+check("reset email captured by stub with 6-digit code", /^[0-9]{6}$/.test(resetCode));
+check("reset email has link and expiry", resetEmailsTo(resetEmail).at(-1).textContent.includes("/reset?email=")
+  && resetEmailsTo(resetEmail).at(-1).textContent.includes("15 minutes"));
+
+const wrongResetCode = resetCode === "000000" ? "000001" : "000000";
+r = await anon.json("/api/auth/reset-password", {
+  method: "POST", json: { email: resetEmail, code: wrongResetCode, password: "rita new password" },
+});
+check("wrong reset code refused plainly", r.res.status === 400 && /wrong or has expired/.test(r.data.error));
+r = await anon.json("/api/auth/reset-password", {
+  method: "POST", json: { email: resetEmail, code: resetCode, password: "rita new password" },
+});
+check("reset with right code signs in fresh", r.res.ok && r.data.user.email === resetEmail, JSON.stringify(r.data));
+r = await resetOtherSession.json("/api/me");
+check("old session revoked after reset", r.data.user === null);
+r = await resetUser.json("/api/me");
+check("first session revoked after reset", r.data.user === null);
+r = await anon.json("/api/me");
+check("fresh session sticks after reset", r.data.user && r.data.user.email === resetEmail);
+
+const relogin = client();
+await relogin.json("/api/me");
+r = await relogin.json("/api/auth/reset-password", {
+  method: "POST", json: { email: resetEmail, code: resetCode, password: "rita third password" },
+});
+check("used code refused", r.res.status === 400);
+r = await relogin.json("/auth/login", {
+  method: "POST", json: { email: resetEmail, password: "rita old password" },
+});
+check("old password fails after reset", r.res.status === 401);
+r = await relogin.json("/auth/login", {
+  method: "POST", json: { email: resetEmail, password: "rita new password" },
+});
+check("new password works after reset", r.res.ok);
+
+// Rate limit: 8 requests, only 5 emails, answer always generic.
+const rateEmail = `rate-${suffix}@example.com`;
+const rateUser = client();
+await rateUser.json("/api/me");
+await rateUser.json("/auth/register", {
+  method: "POST", json: { name: "Rate Ray", email: rateEmail, password: "ray password 1" },
+});
+for (let i = 0; i < 8; i++) {
+  r = await anon.json("/api/auth/forgot-password", { method: "POST", json: { email: rateEmail } });
+  if (!(r.res.status === 200 && /we sent a code/.test(r.data.message))) break;
+}
+check("forgot rate limit stays generic", r.res.status === 200);
+check("forgot rate limit stops sending after 5", resetEmailsTo(rateEmail).length === 5,
+  String(resetEmailsTo(rateEmail).length));
+
+// Attempt limit: 5 wrong guesses kill even the right code.
+const attemptEmail = `attempt-${suffix}@example.com`;
+const attemptUser = client();
+await attemptUser.json("/api/me");
+await attemptUser.json("/auth/register", {
+  method: "POST", json: { name: "Attempt Amy", email: attemptEmail, password: "amy password 1" },
+});
+await anon.json("/api/auth/forgot-password", { method: "POST", json: { email: attemptEmail } });
+const attemptCode = codeFromEmail(attemptEmail);
+const wrongAttempt = attemptCode === "000000" ? "000001" : "000000";
+for (let i = 0; i < 5; i++) {
+  r = await anon.json("/api/auth/reset-password", {
+    method: "POST", json: { email: attemptEmail, code: wrongAttempt, password: "amy new password" },
+  });
+}
+check("wrong guesses refused", r.res.status === 400);
+r = await anon.json("/api/auth/reset-password", {
+  method: "POST", json: { email: attemptEmail, code: attemptCode, password: "amy new password" },
+});
+check("right code dead after attempt limit", r.res.status === 400);
+
+// No-password account (demo friend locally, Google-only in real life)
+// can set a password by reset, then sign in with it.
+await anon.json("/api/auth/forgot-password", { method: "POST", json: { email: "friend@demo.local" } });
+const demoCode = codeFromEmail("friend@demo.local");
+check("no-password account gets a code", /^[0-9]{6}$/.test(demoCode));
+r = await anon.json("/api/auth/reset-password", {
+  method: "POST", json: { email: "friend@demo.local", code: demoCode, password: "friend password 1" },
+});
+check("no-password account sets password by reset", r.res.ok, JSON.stringify(r.data));
+const demoLogin = client();
+await demoLogin.json("/api/me");
+r = await demoLogin.json("/auth/login", {
+  method: "POST", json: { email: "friend@demo.local", password: "friend password 1" },
+});
+check("set password signs in", r.res.ok);
+
+// Reset page headers.
+hres = await fetch(base + "/reset?email=a%40example.com&code=123456");
+check("reset page no-store and no referrer",
+  (hres.headers.get("cache-control") || "").includes("no-store")
+  && hres.headers.get("referrer-policy") === "no-referrer");
+const resetHtml = await hres.text();
+check("forgot UI copy in page", resetHtml.includes("Forgot your password?")
+  && resetHtml.includes("We will email you a code.")
+  && resetHtml.includes("Enter the 6-digit code"));
+
+brevoStub.close();
+console.log(`\nAll ${passed} e2e checks passed including forgot password.`);

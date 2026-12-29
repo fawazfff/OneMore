@@ -17,9 +17,9 @@ Every user has a personal invite link, like `/u/fawaz`. Send it to a friend: the
 Everything runs on Cloudflare, in one place:
 
 - One Cloudflare Worker serves the app and the API (`src/index.js`, `src/ui.js`)
-- D1 for users, friendships, challenges, members, proofs, nudges, kudos reactions and challenge invites (`migrations/0001_init.sql` to `migrations/0003_profile_friends_custom.sql`)
+- D1 for users, friendships, challenges, members, proofs, nudges, kudos reactions and challenge invites (`migrations/0001_init.sql` to `migrations/0006_password_resets.sql`)
 - Workers KV for the video files and profile photos (photos are cropped square and shrunk to about 512px in the browser before upload), behind a small adapter in `src/storage.js` so R2 can replace it later. KV is used because it works on the free plan with no payment method on the account. R2 needs a payment method.
-- Sign-in with Google or with email and password. Google uses Identity Services ID tokens (public client ID only, no client secret). Email accounts store only a salted, hashed password (PBKDF2), never the password itself. There is no password-reset email yet, so keep your password somewhere safe. Either way the Worker sets an httpOnly session cookie.
+- Sign-in with Google or with email and password. Google uses Identity Services ID tokens (public client ID only, no client secret). Email accounts store only a salted, hashed password (PBKDF2), never the password itself. Forgot password emails a 6-digit code (and a reset link with the same code) through Brevo; the code works for 15 minutes, once, and resetting signs out every other session. Google-only accounts can set a password the same way. Either way the Worker sets an httpOnly session cookie.
 - No build step and no frontend framework. Vanilla JS.
 
 ## Run it locally
@@ -105,9 +105,10 @@ Open the live URL and sign in with Google. Create the real challenge starting 20
 - `src/index.js` the Worker: pages, API, sessions, uploads
 - `src/google-auth.js` Google ID token checking: signature, issuer, audience, expiry
 - `src/password.js` password hashing and checking (PBKDF2)
+- `src/reset.js` forgot-password code, expiry and email wording
 - `src/ui.js` the whole frontend (HTML, CSS, vanilla JS), PWA manifest and icons
 - `src/logic.js` pure challenge maths: reps, totals, streaks, timezone boundaries
 - `src/storage.js` video storage adapter (KV now, R2 later)
-- `migrations/0001_init.sql`, `migrations/0002_auth_reactions.sql` database schema
-- `test/logic.test.js`, `test/password.test.js`, `test/google-auth.test.js` unit tests, `test/e2e.mjs` end to end checks
+- `migrations/` database schema, applied in order
+- `test/*.test.js` unit tests (including `test/reset.test.js` with a stubbed Brevo), `test/e2e.mjs` end to end checks. For the e2e reset checks, set the test Brevo stub vars from `.dev.vars.example` in `.dev.vars` so no real email is sent
 - `wrangler.toml` Cloudflare config. Fill in the D1 and KV ids before deploying.

@@ -29,7 +29,7 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 <circle cx="112" cy="330" r="24" fill="#FF8FA3" opacity=".75"/><circle cx="408" cy="330" r="24" fill="#FF8FA3" opacity=".75"/></g></svg>`;
 
 export const SERVICE_WORKER = `
-const CACHE = "one-more-v8";
+const CACHE = "one-more-v9";
 const SHELL = ["/", "/icon.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -46,7 +46,8 @@ self.addEventListener("fetch", (e) => {
   // Never cache API, auth, or video. Private data lives in the per-user
   // client cache, cleared on sign out.
   if (e.request.method !== "GET" || url.origin !== self.location.origin
-    || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
+    || url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")
+    || url.pathname === "/reset") return;
   const isStatic = /\.(png|svg|webmanifest)$/.test(url.pathname) || url.pathname.startsWith("/avatars/");
   if (isStatic) {
     // Cache first: icons and avatars are versioned or immutable.
@@ -413,6 +414,9 @@ export const HTML = `<!DOCTYPE html>
   .username-wrap .at{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--faint);font-weight:800}
   .username-wrap .input{padding-left:34px}
   .field-ok{color:var(--good);font-size:13.5px;margin-top:6px;font-weight:700}
+  .code-input{text-align:center;font-size:26px;font-weight:850;letter-spacing:10px;padding-left:24px}
+  .forgot-link{color:var(--accent-2);font-weight:750;font-size:15px;min-height:44px;display:inline-flex;align-items:center;padding:0 4px}
+  .forgot-link:hover{text-decoration:underline}
   .friend-actions{display:flex;flex-direction:column;gap:8px;flex:none}
   @media(max-width:520px){.friend-card{align-items:flex-start}.friend-actions .btn{padding:8px 11px}}
 
@@ -2754,6 +2758,153 @@ function openBugSheet(screen) {
   };
 }
 
+/* ---------- forgot password ---------- */
+var resetResendTimer = null;
+function openForgotSheet(prefillEmail, prefillCode) {
+  var email = String(prefillEmail || "").trim();
+  var code = String(prefillCode || "").trim();
+  if (code && email) { drawResetStep(email, code, ""); return; }
+  var sheet = openSheet(
+    sheetHead("Forgot your password?") +
+    '<p class="muted small" style="margin-bottom:16px">We will email you a code.</p>' +
+    '<form id="forgot-form" class="form-grid" novalidate style="margin-top:0">' +
+    '<div><label class="field" for="forgot-email">Email</label>' +
+    '<input class="input" id="forgot-email" type="email" autocomplete="email" placeholder="you@example.com" value="' + esc(email) + '" aria-describedby="forgot-email-err">' +
+    '<p class="field-err" id="forgot-email-err" hidden></p></div>' +
+    '<div id="forgot-error"></div>' +
+    '<button type="submit" class="btn primary big block" id="forgot-submit">Send code</button>' +
+    '<button type="button" class="btn block" data-close>Back to sign in</button></form>',
+    "Forgot your password");
+  var input = sheet.querySelector("#forgot-email");
+  setTimeout(function () { input.focus(); }, 60);
+  sheet.querySelector("#forgot-form").onsubmit = function (e) {
+    e.preventDefault();
+    var value = input.value.trim();
+    var err = sheet.querySelector("#forgot-email-err");
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value)) {
+      err.textContent = "That email does not look right.";
+      err.hidden = false;
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+    }
+    var btn = sheet.querySelector("#forgot-submit");
+    btn.disabled = true; btn.textContent = "Sending...";
+    api("/api/auth/forgot-password", { method: "POST", json: { email: value } })
+      .then(function (r) {
+        drawResetStep(value, "", r.message || "If that email has an account, we sent a code. Check your inbox.");
+      })
+      .catch(function (err2) {
+        btn.disabled = false; btn.textContent = "Send code";
+        sheet.querySelector("#forgot-error").innerHTML =
+          '<p class="form-err">' + esc(err2.message) + "</p>";
+      });
+  };
+}
+function drawResetStep(email, prefillCode, notice) {
+  var sheet = openSheet(
+    sheetHead("Set a new password") +
+    (notice ? '<div class="warn-box" style="margin-bottom:16px">' + icon("check") +
+      "<span>" + esc(notice) + "</span></div>" : "") +
+    '<p class="muted small" style="margin-bottom:16px">Enter the 6-digit code we emailed to <strong>' +
+    esc(email) + "</strong>. It works for 15 minutes.</p>" +
+    '<form id="reset-form" class="form-grid" novalidate style="margin-top:0">' +
+    '<div><label class="field" for="reset-code">Code</label>' +
+    '<input class="input code-input" id="reset-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" value="' + esc(prefillCode || "") + '" aria-describedby="reset-code-err">' +
+    '<p class="field-err" id="reset-code-err" hidden></p></div>' +
+    '<div><label class="field" for="reset-password">New password</label>' +
+    '<div class="pw-wrap"><input class="input" id="reset-password" type="password" autocomplete="new-password" placeholder="At least 8 characters" aria-describedby="reset-password-hint reset-password-err">' +
+    '<p class="muted small" id="reset-password-hint" style="margin-top:6px">At least 8 characters.</p>' +
+    '<button type="button" class="pw-toggle" id="reset-pw-toggle" aria-label="Show password">' + icon("eye") + "</button></div>" +
+    '<p class="field-err" id="reset-password-err" hidden></p></div>' +
+    '<div id="reset-error"></div>' +
+    '<button type="submit" class="btn primary big block" id="reset-submit">Set new password</button>' +
+    '<button type="button" class="btn block" id="reset-resend">Resend code</button>' +
+    '<button type="button" class="btn block" data-close>Back to sign in</button></form>',
+    "Set a new password");
+  var codeInput = sheet.querySelector("#reset-code");
+  var pwInput = sheet.querySelector("#reset-password");
+  setTimeout(function () { (prefillCode ? pwInput : codeInput).focus(); }, 60);
+  codeInput.oninput = function () {
+    codeInput.value = codeInput.value.replace(/[^0-9]/g, "").slice(0, 6);
+  };
+  var toggle = sheet.querySelector("#reset-pw-toggle");
+  toggle.onclick = function () {
+    var show = pwInput.type === "password";
+    pwInput.type = show ? "text" : "password";
+    toggle.innerHTML = icon(show ? "eyeOff" : "eye");
+    toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    pwInput.focus();
+  };
+  var resend = sheet.querySelector("#reset-resend");
+  function startCooldown() {
+    var left = 60;
+    resend.disabled = true;
+    resend.textContent = "Resend code in " + left + "s";
+    if (resetResendTimer) clearInterval(resetResendTimer);
+    resetResendTimer = setInterval(function () {
+      left--;
+      if (left <= 0 || !document.body.contains(resend)) {
+        clearInterval(resetResendTimer);
+        resetResendTimer = null;
+        if (document.body.contains(resend)) {
+          resend.disabled = false;
+          resend.textContent = "Resend code";
+        }
+        return;
+      }
+      resend.textContent = "Resend code in " + left + "s";
+    }, 1000);
+  }
+  if (!prefillCode) startCooldown();
+  resend.onclick = function () {
+    resend.disabled = true;
+    api("/api/auth/forgot-password", { method: "POST", json: { email: email } })
+      .then(function (r) {
+        toast(r.message || "If that email has an account, we sent a code.");
+        startCooldown();
+      })
+      .catch(function (err) {
+        resend.disabled = false;
+        toast(err.message, true);
+      });
+  };
+  sheet.querySelector("#reset-form").onsubmit = function (e) {
+    e.preventDefault();
+    var codeErr = sheet.querySelector("#reset-code-err");
+    var pwErr = sheet.querySelector("#reset-password-err");
+    codeErr.hidden = true; pwErr.hidden = true;
+    sheet.querySelector("#reset-error").innerHTML = "";
+    var ok = true;
+    if (!/^[0-9]{6}$/.test(codeInput.value.trim())) {
+      codeErr.textContent = "Enter the 6-digit code from your email.";
+      codeErr.hidden = false; ok = false;
+    }
+    if (pwInput.value.length < 8) {
+      pwErr.textContent = "Use at least 8 characters.";
+      pwErr.hidden = false; ok = false;
+    }
+    if (!ok) { (codeErr.hidden ? pwInput : codeInput).focus(); return; }
+    var btn = sheet.querySelector("#reset-submit");
+    btn.disabled = true; btn.textContent = "Saving...";
+    api("/api/auth/reset-password", { method: "POST", json: {
+      email: email, code: codeInput.value.trim(), password: pwInput.value
+    }}).then(function () {
+      if (resetResendTimer) { clearInterval(resetResendTimer); resetResendTimer = null; }
+      closeSheet();
+      history.replaceState(null, "", "/#/home");
+      toast("Password changed. You are signed in.");
+      afterSignIn();
+    }).catch(function (err) {
+      btn.disabled = false; btn.textContent = "Set new password";
+      sheet.querySelector("#reset-error").innerHTML =
+        '<p class="form-err">' + esc(err.message) + "</p>";
+      codeInput.focus();
+      codeInput.select();
+    });
+  };
+}
+
 /* ---------- signed out ---------- */
 var authMode = "create";
 function renderSignedOut(invite, userInvite) {
@@ -2821,7 +2972,7 @@ function renderSignedOut(invite, userInvite) {
     '<div id="auth-error"></div>' +
     '<button type="submit" class="btn primary big block" id="auth-submit">Create account</button>' +
     "</div></form>" +
-    '<p class="muted small" style="margin-top:16px">Forgot your password? Sign in with Google.</p>' +
+    '<p style="margin-top:10px"><button type="button" class="forgot-link" id="forgot-link">Forgot your password?</button></p>' +
     demo +
     '<p class="faint tiny" style="margin-top:20px;text-align:center">Only your challenge friends see your videos.</p>' +
     "</section></div>" +
@@ -2880,6 +3031,10 @@ function fieldError(id, msg) {
   }
 }
 function wireAuthForm() {
+  var forgot = document.getElementById("forgot-link");
+  if (forgot) forgot.onclick = function () {
+    openForgotSheet(document.getElementById("auth-email").value.trim(), "");
+  };
   document.getElementById("tab-signin").onclick = function () { setAuthMode("signin"); };
   document.getElementById("tab-create").onclick = function () { setAuthMode("create"); };
   var pw = document.getElementById("auth-password");
@@ -3215,6 +3370,14 @@ function route() {
   else viewHome();
 }
 function boot() {
+  // Reset link: take the code out of the address bar straight away so
+  // it does not sit in history, then open the reset sheet prefilled.
+  var resetParams = null;
+  if (location.pathname === "/reset") {
+    var q = new URLSearchParams(location.search);
+    resetParams = { email: q.get("email") || "", code: q.get("code") || "" };
+    history.replaceState(null, "", "/");
+  }
   app.innerHTML = '<div class="landing"><div class="landing-top">' +
     '<a class="logo" href="/">' + logoMark() + "One More</a></div>" + skeletonView("list") + "</div>";
   api("/api/me").then(function (data) {
@@ -3223,6 +3386,12 @@ function boot() {
     var joinMatch = path.match(/^\\/join\\/([A-Za-z0-9]+)$/);
     var challengeMatch = path.match(/^\\/c\\/([A-Za-z0-9-]+)$/);
     var userMatch = path.match(/^\\/u\\/([A-Za-z0-9_]+)$/);
+    if (resetParams) {
+      renderSignedOut(null);
+      setAuthMode("signin");
+      openForgotSheet(resetParams.email, resetParams.code);
+      return;
+    }
     if (joinMatch) { renderJoin(joinMatch[1].toUpperCase()); return; }
     if (userMatch) { renderUserInvite(userMatch[1].toLowerCase()); return; }
     if (!me.user) { renderSignedOut(null); return; }

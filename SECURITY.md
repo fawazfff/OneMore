@@ -42,6 +42,15 @@ Every response, including errors, videos and range replies, carries:
   Google's keys, issuer, audience, expiry. No client secret is used.
 - Demo login refuses unless ALLOW_DEMO_LOGIN is exactly "1", which is
   only set for local testing.
+- Forgot password always answers the same generic message, known email
+  or not, rate limited or not, Brevo up or down. The 6-digit code is
+  stored only as a hash, expires in 15 minutes, allows 5 tries, works
+  once, and a new request kills the old code. Requests are rate limited
+  per email and per IP. The reset link carries the code, so that page
+  is no-store, sends no referrer, is never cached by the service
+  worker, and the app strips the code from the address bar on open.
+  A successful reset revokes every session, then signs in fresh.
+  Google-only accounts can set a password by reset.
 
 ## Who can see what
 
@@ -73,8 +82,8 @@ Every response, including errors, videos and range replies, carries:
 
 ## Honest limits
 
-- There is no password reset email yet. Google sign-in is the way back
-  in, or message Fawaz.
+- Password reset depends on Brevo email delivery. If Brevo is down the
+  answer stays generic and no code arrives; Google sign-in still works.
 - There are no push or email notifications. Nudges show on next visit.
 - Videos live in Cloudflare KV: 20MB per video, 1GB total on the free
   tier. Two people posting daily will outgrow that during a year. The
