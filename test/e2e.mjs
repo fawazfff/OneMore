@@ -712,4 +712,9 @@ check("solo proof auto-approved", r.res.status === 201 && r.data.status === "app
 r = await eli.json(`/api/challenges/${soloId}`);
 check("solo streak counts and solo flagged", r.data.streak === 1 && r.data.solo === true);
 
-console.log(`\nAll ${passed} e2e checks passed including approvals and chat.`);
+// Break-it regressions: double approve and double join are safe.
+r = await fawaz.json(`/api/proofs/${friendProofId}/approve`, { method: "POST", json: {} });
+check("double approve idempotent", r.res.ok && r.data.status === "approved");
+r = await friend.json("/api/challenges/join", { method: "POST", json: { code: inviteCode } });
+check("double join no crash", r.res.status < 500);
+console.log(`\nAll ${passed} e2e checks passed including approvals, chat and break-it regressions.`);
