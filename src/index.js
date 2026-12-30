@@ -18,6 +18,7 @@ import {
   generateResetCode, isResetCodeFormat, resetEmailContent,
 } from "./reset.js";
 import { ICON_192_PNG_B64, ICON_512_PNG_B64 } from "./icons.js";
+import { OG_PNG_B64 } from "./og.js";
 import {
   validateSubscription, sendPush, pushMessage, pushConfigured,
   selectStreakReminders, selectApprovalReminders,
@@ -87,7 +88,12 @@ function withSecurity(response, request) {
   headers.set("x-frame-options", "DENY");
   headers.set("permissions-policy", "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()");
   headers.set("cross-origin-opener-policy", "same-origin-allow-popups");
-  headers.set("cross-origin-resource-policy", "same-origin");
+  // Public preview/icon images must be loadable by other sites'
+  // link-preview fetchers (Instagram, WhatsApp, X), so they opt out
+  // of the same-origin resource policy that protects everything else.
+  const publicImage = ["/og.png", "/icon-192.png", "/icon-512.png", "/icon.svg"]
+    .includes(new URL(request.url).pathname);
+  headers.set("cross-origin-resource-policy", publicImage ? "cross-origin" : "same-origin");
   if (new URL(request.url).protocol === "https:") {
     headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
   }
@@ -2078,25 +2084,33 @@ export default {
         const picture = pictureOf(profile);
         const image = picture
           ? (picture.startsWith("http") ? picture : `${url.origin}${picture}`)
-          : `${url.origin}/icon-512.png`;
-        const og = [
-          `<meta property="og:type" content="profile">`,
-          `<meta property="og:site_name" content="One More">`,
-          `<meta property="og:title" content="${escHtml(title)}">`,
-          `<meta property="og:description" content="${escHtml(description)}">`,
-          `<meta property="og:url" content="${escHtml(url.origin + "/u/" + profile.username)}">`,
-          `<meta property="og:image" content="${escHtml(image)}">`,
-          `<meta name="twitter:card" content="summary">`,
-          `<meta name="twitter:title" content="${escHtml(title)}">`,
-          `<meta name="twitter:description" content="${escHtml(description)}">`,
-          `<meta name="twitter:image" content="${escHtml(image)}">`,
-        ].join("\n");
+          : `${url.origin}/og.png?v=20261230-1`;
+        const homeDesc = "Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.";
+        const homeImage = "https://one-more.fawazsibrahim.workers.dev/og.png?v=20261230-1";
+        // HTML already carries the homepage OG/Twitter tags; swap in
+        // this profile's values instead of adding a second set.
         const page = HTML
           .replace("<title>One More</title>", `<title>${escHtml(title)}</title>`)
-          .replace(
-            '<meta name="description" content="Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.">',
-            `<meta name="description" content="${escHtml(description)}">\n${og}`
-          );
+          .replace(`<meta name="description" content="${homeDesc}">`,
+            `<meta name="description" content="${escHtml(description)}">`)
+          .replace('<link rel="canonical" href="https://one-more.fawazsibrahim.workers.dev/">',
+            `<link rel="canonical" href="${escHtml(url.origin + "/u/" + profile.username)}">`)
+          .replace('<meta property="og:type" content="website">',
+            '<meta property="og:type" content="profile">')
+          .replace('<meta property="og:title" content="One More">',
+            `<meta property="og:title" content="${escHtml(title)}">`)
+          .replace(`<meta property="og:description" content="${homeDesc}">`,
+            `<meta property="og:description" content="${escHtml(description)}">`)
+          .replace('<meta property="og:url" content="https://one-more.fawazsibrahim.workers.dev/">',
+            `<meta property="og:url" content="${escHtml(url.origin + "/u/" + profile.username)}">`)
+          .replace(`<meta property="og:image" content="${homeImage}">`,
+            `<meta property="og:image" content="${escHtml(image)}">`)
+          .replace('<meta name="twitter:title" content="One More">',
+            `<meta name="twitter:title" content="${escHtml(title)}">`)
+          .replace(`<meta name="twitter:description" content="${homeDesc}">`,
+            `<meta name="twitter:description" content="${escHtml(description)}">`)
+          .replace(`<meta name="twitter:image" content="${homeImage}">`,
+            `<meta name="twitter:image" content="${escHtml(image)}">`);
         return withSecurity(new Response(page, {
           headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" },
         }), request);
@@ -2111,6 +2125,10 @@ export default {
       }
       if (path === "/icon.svg") {
         return withSecurity(new Response(ICON_SVG, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=31536000, immutable" } }), request);
+      }
+      if (path === "/og.png") {
+        const bytes = Uint8Array.from(atob(OG_PNG_B64), (ch) => ch.charCodeAt(0));
+        return withSecurity(new Response(bytes, { headers: { "content-type": "image/png", "content-length": String(bytes.length), "cache-control": "public, max-age=86400" } }), request);
       }
       if (path === "/icon-192.png" || path === "/icon-512.png") {
         const b64 = path === "/icon-192.png" ? ICON_192_PNG_B64 : ICON_512_PNG_B64;

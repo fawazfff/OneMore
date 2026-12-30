@@ -37,3 +37,16 @@ test("copy rules and accessibility basics hold", () => {
   assert.match(HTML, /prefers-reduced-motion/);
   assert.match(HTML, /aria-describedby="password-hint password-err"/);
 });
+
+test("social preview tags point at an absolute 1200x630 og image", async () => {
+  assert.match(HTML, /property="og:image" content="https:\/\/one-more\.fawazsibrahim\.workers\.dev\/og\.png\?v=/);
+  assert.match(HTML, /property="og:image:width" content="1200"/);
+  assert.match(HTML, /property="og:image:height" content="630"/);
+  assert.match(HTML, /name="twitter:card" content="summary_large_image"/);
+  assert.equal((HTML.match(/property="og:image"/g) || []).length, 1);
+  const { OG_PNG_B64 } = await import("../src/og.js");
+  const bytes = Buffer.from(OG_PNG_B64, "base64");
+  assert.equal(bytes.subarray(1, 4).toString(), "PNG");
+  assert.equal(bytes.readUInt32BE(16), 1200);
+  assert.equal(bytes.readUInt32BE(20), 630);
+});

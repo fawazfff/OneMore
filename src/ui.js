@@ -109,6 +109,21 @@ export const HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>One More</title>
 <meta name="description" content="Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.">
+<link rel="canonical" href="https://one-more.fawazsibrahim.workers.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="One More">
+<meta property="og:title" content="One More">
+<meta property="og:description" content="Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.">
+<meta property="og:url" content="https://one-more.fawazsibrahim.workers.dev/">
+<meta property="og:image" content="https://one-more.fawazsibrahim.workers.dev/og.png?v=20261230-1">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="One More. Keep a streak with your friends.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="One More">
+<meta name="twitter:description" content="Keep a streak with your friends. Any challenge, a short clip every day. Ten seconds is enough.">
+<meta name="twitter:image" content="https://one-more.fawazsibrahim.workers.dev/og.png?v=20261230-1">
 <meta name="theme-color" content="#FF8A1E">
 <link rel="preconnect" href="https://accounts.google.com">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -3671,6 +3686,17 @@ export const PRIVACY_HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy - One More</title>
 <meta name="description" content="What One More stores, who can see your videos, and how to ask for your data to be deleted.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="One More">
+<meta property="og:title" content="Privacy - One More">
+<meta property="og:description" content="What One More stores, who can see your videos, and how to ask for your data to be deleted.">
+<meta property="og:url" content="https://one-more.fawazsibrahim.workers.dev/privacy">
+<meta property="og:image" content="https://one-more.fawazsibrahim.workers.dev/og.png?v=20261230-1">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://one-more.fawazsibrahim.workers.dev/og.png?v=20261230-1">
 <meta name="theme-color" content="#FF8A1E">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>
